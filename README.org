@@ -1,15 +1,184 @@
-* COVE-Arbiter-4B
-This project aims to test whether a decision model can act as the system 1 brain for a Robot.
+#+TITLE: COVE-Arbiter-4B: Build Spec and Agent Prompt (Outline)
+#+DATE: 2026-11-26
+#+STARTUP: overview
 
-\* Note that each model should only receive first person images, just like a human being with two eyes kinda. Same relative field of view from the camera.
-** Abstract
-3 level architecture:
-- Layer 1 - High Level VLM Planner: The VLM is given a goal and a current pictue of the environment from first person view. It breaks apart the complex goal into small subgoals that must be completed to overcome the full goal. The VLM planner runs at 0.5-1Hz, refreshing the subgoal and completed checkpoints on each iteration. At each run through, the high level planning LLM provides the set of skill policies that the decision model (layer 2) must choose between.
-- Layer 2 - COVE-Aribter-4B Decision Model: As input, this model is given the overall goal, the current subgoal, and the last N images taken (images should be taken at 8 Hz). This layer runs at 5-8Hz, choosing an option based on the last N images and state whether it should interrupt the current policy skill and pick another or let it continue.
-- Layer 3 - Robust, RL driven micro-policies: Each micro policy must master doing a very small task extremely robustly. Each micro policy must be trained via robust starting conditions, and knowing how to adjust based on different factors. 
+* Mission and core hypothesis
+** Claim
+   A fine-tuned typed decision model at 5–8 Hz, between a slow VLM planner and
+   fast RL micro-policies, recovers from errors better than the alternatives and
+   splits one big sim-to-real problem into several small ones.
+** Three layers
+*** Layer 1: VLM planner (0.5–1 Hz, Claude Sonnet 5.5 via API)
+    Subgoals, checkpoints, ~30 grounded options per 1–2 s window; planner picks the progress/recovery mix
+*** Layer 2: COVE-Arbiter-4B (5–8 Hz)
+    LoRA fine-tune of =vllm-sr/d3-mini=; egocentric frames only; continue / interrupt / escalate
+*** Layer 3: RL micro-policies (~50 Hz)
+    Narrow, robust, interruptible chunks
+** Success criteria
 
-Simulator: Issac Lab, running in realistic environments from the very beginning. Kitchen environment, maybe factory environment, whatever else. Start with kitchen environment and master that first. Start with a robot arm in issac lab probably.
-GPU: Once the code is written, and verified thoroughly, I will rent an RTX 5090. You are to setup the issac lab, the d3-mini decision model, and start the learning/LoRA/training process.
+* How to work: autonomy and invariants
+** May change
+   Numbers, models, skill granularity, code structure — log in =DECISIONS.md=
+** Keep fixed
+   - Layers 1–2 see only egocentric images
+   - Skill verification independent of the author
+   - Held-out evaluation
+   - Honest reporting
+   - Cost discipline
+** Stop and ask when
+   - A go/no-go gate fails
+   - An invariant would change
+   - A run would exceed ~12 GPU-hours
+   - API spend reaches the budget in =configs/=
+   - One blocker takes >2 hours
+   - 3-day deadline slipping → cut scope by priority order, don't extend
 
-** Points of interest
-- I'm interested to see how the 30 micro-policies are selected. It would be interesting if it chooses ~15 micro-policies towards achieving the subgoal. and ~15 policies towards recovering gracefully from errors. 
+* Sensing
+  - Stereo head cameras, ~6.5 cm baseline, ~90° HFOV, 8 Hz, 0.2–0.4 MP
+  - Wrist camera off by default
+  - Table: what each layer sees
+  - Noisy state estimates from perception; privileged perception must be labeled
+
+* Layer 1: VLM planner
+** Async refresh every 1–2 s; Arbiter never waits
+** Each call
+   - Progress options
+   - Recovery options
+   - Split not fixed (loose ~50/50 hint); planner decides
+   - =escalate_replan=
+** Option JSON schema (object-relative params, card, done_when)
+** Code enumerates candidates, planner curates
+** Model: Claude Sonnet 5.5 (=claude-sonnet-5-5=)
+   - Effort medium; try low
+   - Key from =ANTHROPIC_API_KEY=, never written anywhere
+   - Fit the 1–2 s window: downscaled frames, prompt caching, ID-only output fallback
+   - Track latency, tokens, dollars, escalation rate
+** Why recovery options must be pre-loaded
+   Fast events (slips, tips) are Layer 2's job; no fit → early refresh + =retreat_and_hold=
+** Point of interest: what mix emerges; missing-option rate
+
+* Layer 2: COVE-Arbiter-4B
+** Model: d3-mini (4.54B, Apache-2.0, Qwen3.5-4B base, answer-code readout)
+** Inputs: goal, subgoal, last N frames, option set
+** Questions per forward pass
+   - Choice over options
+   - On-track (yes/no)
+   - Goal reached (yes/no)
+   - No option suitable (yes/no)
+   - Parameters
+** Switching rule: hysteresis, default continue
+** Latency budget (~60–80 ms compute per 125–200 ms period)
+** Fine-tuning recipe
+   - Gradient check first
+   - LoRA r 16–32, Brier on soft labels
+   - Random option subsets and orders
+   - bf16 + gradient checkpointing
+   - Per-question temperature refit
+** Fallbacks: H2O-Lightning-4B, d3-flash
+
+* Layer 3: micro-policies
+  - PPO, no cameras
+  - Wide start-state + dynamics randomization
+  - Robust to noisy state: noise, drifting bias, latency, dropped readings, pose outliers
+  - Teacher (privileged) → student (noisy state); only student evaluated
+  - Goal-conditioned policy + specialists
+  - Competence signal, termination, interruptibility, variable-length chunks
+  - Scripted IK fallback if a skill isn't training after a few hours
+
+* Simulator and scenes
+  - Isaac Lab only; Franka Panda at a counter
+  - Progression: counter → kitchen station → full kitchen → factory (optional)
+  - Render-time randomization + post-hoc corruptions (defocus, low-res, blur, noise, JPEG)
+  - Mandatory state snapshots; branching validated against replays
+
+* Data engine and COVE co-evolution loop
+** Counterfactual branching → Q̂(s,k), effects, failure labels
+** Store states, not labels; relabel when the library changes
+** Loop
+   1. Diagnose
+   2. Propose (Sonnet authors skill specs)
+   3. Train skills
+   4. Admit (success under randomization, distinguishability margin δ, independent verifier)
+   5. Branch and relabel (on-policy states + buffer)
+   6. Train Arbiter
+   7. Evaluate and decompose (vocabulary / selection / execution)
+** Stability: grow library early, freeze later; held-out skills
+** Author model: Sonnet 5.5; track hit rate; optional cheap-VLM comparison
+
+* Baselines, experiments and gates
+** Baselines
+   - Greedy foresight
+   - Zero-shot d3-mini
+   - Small CNN / SigLIP classifier
+   - VLM-only at 1 Hz
+   - Oracle switching
+   - No recovery options
+** Experiments
+   1. Disturbance recovery
+   2. Contingency ablation (free mix vs progress-only vs forced 50/50)
+   3. Generalization (objects, layouts, skills, corrupted frames)
+   4. Calibration (ECE, Brier)
+   5. Scaling curve over library size
+   6. Seam gap (clean vs perturbed starts)
+   7. Latency p50/p95
+** Go/no-go gates
+   - Branching fidelity
+   - Arbiter latency ≤ ~80 ms
+   - LoRA beats zero-shot
+   - *Kill test*: beats greedy foresight by ~10+ points
+   - ECE < ~0.1
+   - Corrupted-frame accuracy within ~10 points of clean
+
+* Phased plan
+** Deadline: at most 3 days; no fixed schedule, finish sooner if possible
+** Phase 0 (CPU, before renting)
+   Repo, configs, scene, branching, scripted IK, labeling, augmentation, LoRA script, eval harness, mocks
+** Milestones (GPU)
+   1. Environment and branching
+   2. Micro-policies (start RL early, in background)
+   3. Planner
+   4. Data and baselines
+   5. Arbiter and the kill test
+   6. RL integration
+   7. Co-evolution
+   8. Scale-up (kitchen station)
+   9. Full evaluation
+** Priority if short on time
+   Kill test > noise-robust RL > planner in loop > COVE rounds > kitchen
+** Sharing the GPU
+** Afterwards: reserved month (only if encouraging)
+
+* Engineering
+** Repo layout
+   =envs/ skills/ planner/ arbiter/ data/ eval/ configs/ tests/ DECISIONS.md RESULTS.md=
+** Compute and cost control
+   - Persistent volume, 30-min checkpoints, resumable jobs
+   - Smoke tests before long jobs
+   - No idle GPU
+   - Log GPU hours, API tokens and dollars
+   - Profile rendering early
+** Logging and reproducibility
+** Deliverables
+   =RESULTS.md=, =DECISIONS.md=, checkpoints + one-command repro, demo video
+
+* Known risks and open questions
+** Risks
+   - Arbiter redundant with foresight
+   - d3-mini readout not differentiable
+   - Latency over budget with images
+   - Approximate branching determinism
+   - Rendering cost
+   - Seam gap
+   - Switching instability
+   - Contact-rich effect prediction
+   - Visual sim-to-real
+   - Low-quality authored skills
+   - Too many moving parts
+   - Scoop risk
+** Open questions
+   - Right option-set size?
+   - What progress/recovery mix emerges; does forcing help?
+   - How many frames N; does stereo help?
+   - Can Arbiter use a held-out skill from its card alone?
+   - One goal-conditioned policy vs specialists?
+   - Where do gains flatten (2/4/8 Hz)?
