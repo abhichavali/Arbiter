@@ -1,0 +1,15 @@
+* COVE-Arbiter-4B
+This project aims to test whether a decision model can act as the system 1 brain for a Robot.
+
+\* Note that each model should only receive first person images, just like a human being with two eyes kinda. Same relative field of view from the camera.
+** Abstract
+3 level architecture:
+- Layer 1 - High Level VLM Planner: The VLM is given a goal and a current pictue of the environment from first person view. It breaks apart the complex goal into small subgoals that must be completed to overcome the full goal. The VLM planner runs at 0.5-1Hz, refreshing the subgoal and completed checkpoints on each iteration. At each run through, the high level planning LLM provides the set of skill policies that the decision model (layer 2) must choose between.
+- Layer 2 - COVE-Aribter-4B Decision Model: As input, this model is given the overall goal, the current subgoal, and the last N images taken (images should be taken at 8 Hz). This layer runs at 5-8Hz, choosing an option based on the last N images and state whether it should interrupt the current policy skill and pick another or let it continue.
+- Layer 3 - Robust, RL driven micro-policies: Each micro policy must master doing a very small task extremely robustly. Each micro policy must be trained via robust starting conditions, and knowing how to adjust based on different factors. 
+
+Simulator: Issac Lab, running in realistic environments from the very beginning. Kitchen environment, maybe factory environment, whatever else. Start with kitchen environment and master that first. Start with a robot arm in issac lab probably.
+GPU: Once the code is written, and verified thoroughly, I will rent an RTX 5090. You are to setup the issac lab, the d3-mini decision model, and start the learning/LoRA/training process.
+
+** Points of interest
+- I'm interested to see how the 30 micro-policies are selected. It would be interesting if it chooses ~15 micro-policies towards achieving the subgoal. and ~15 policies towards recovering gracefully from errors. 
