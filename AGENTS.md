@@ -1,0 +1,1 @@
+- Don't setup Issac Lab or the decision model on the local machine. Only ever on the remote 5090.
