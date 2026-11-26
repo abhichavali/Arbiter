@@ -1,1 +1,3 @@
 - Don't setup Issac Lab or the decision model on the local machine. Only ever on the remote 5090.
+- Use Fable 5.2 Medium as the boss agent, and Opus 5.5 medium as the worker agent.
+- Pay attention to usage. If you are above 90% usage, slow down and wait til the usage resets.
