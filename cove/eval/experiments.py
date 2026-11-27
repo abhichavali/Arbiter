@@ -130,7 +130,7 @@ def make_env(cfg: dict, backend: str, out: str | Path, log: Callable[[str], None
     hw = tuple(cfg.get("render_hw", (240, 320)))
     sim = make_sim(backend, int(cfg.get("num_envs", 8)), data_cfg.collect.scene, render_hw=hw)
     bc = BuildContext(backend, lib, data_cfg, arb_cfg, cfg.get("planner", "mock"), int(cfg.get("branch_envs", 32)),
-                      hw, data_cfg.collect.scene)
+                      hw, data_cfg.collect.scene, branch_remote=cfg.get("branch_remote"))
     o = Path(out)
     o.mkdir(parents=True, exist_ok=True)
     return Env(cfg, backend, o, data_cfg, lib, sim, bc, arb_cfg, log, level)
@@ -204,8 +204,7 @@ def _decomposer(env: Env):
     from .foresight import Foresight, ForesightConfig
 
     d = env.cfg.get("decomposer", {})
-    return Foresight(env.bc.branch_sim(), env.library, env.data_cfg,
-                     ForesightConfig(rollouts=int(d.get("rollouts", 2)),
+    return env.bc.foresight(ForesightConfig(rollouts=int(d.get("rollouts", 2)),
                                      follow_up_horizon=int(d.get("follow_up_horizon", 120))))
 
 

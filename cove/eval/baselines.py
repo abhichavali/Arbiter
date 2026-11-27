@@ -64,6 +64,22 @@ class _ForesightArbiter:
     def bind(self, pc: PrivilegedContext) -> None:
         self._pc = pc
 
+    def _request(self, x: ArbiterInput) -> tuple | None:
+        """The branching request this decide() would issue (None on a cache hit)."""
+        pc = self._pc
+        key = (_option_key(x.options), pc.subgoal_checkpoint)
+        if self.cache.value is not None and key == self.cache.key and pc.tick - self.cache.tick < self.cache.every_ticks:
+            return None
+        snap = pc.sim.snapshot(pc.env_id)
+        perc = pc.perception.get_state(pc.env_id) if pc.perception is not None else None
+        return (snap, perc, pc.task, [(o.skill, o.params) for o in x.options], pc.subgoal_checkpoint,
+                f"e{pc.env_id}t{pc.step}")
+
+    def _put(self, x: ArbiterInput, res) -> None:
+        pc = self._pc
+        key = (_option_key(x.options), pc.subgoal_checkpoint)
+        self.cache.put(pc.tick, key, self.fs.scores(res, [o.skill for o in x.options]))
+
     def _q(self, x: ArbiterInput) -> tuple[np.ndarray, float]:
         pc = self._pc
         if pc is None:
@@ -104,6 +120,25 @@ class _ForesightArbiter:
         return {**self.fs.stats.as_dict(), "cache_hits": self.cache.hits, "every_ticks": self.cache.every_ticks,
                 "rollouts": self.fs.cfg.rollouts, "horizon_steps": self.fs.cfg.horizon_steps,
                 "follow_up_horizon": self.fs.cfg.follow_up_horizon}
+
+
+def prefetch_many(pairs: Sequence[tuple[Any, ArbiterInput]]) -> None:
+    """Batch the branching of several bound foresight controllers (one env each) that share a Foresight:
+    one ``evaluate_many`` call packs every env's (option x rollout) units into the branch sim together.
+    Afterwards each controller's ``decide`` is a cache hit."""
+    by_fs: dict[int, list[tuple[Any, ArbiterInput, tuple]]] = {}
+    for arb, x in pairs:
+        if getattr(arb, "fs", None) is None or getattr(arb, "_pc", None) is None:
+            continue
+        r = arb._request(x)
+        if r is not None:
+            by_fs.setdefault(id(arb.fs), []).append((arb, x, r))
+    for items in by_fs.values():
+        fs = items[0][0].fs
+        outs = fs.evaluate_many([r for _, _, r in items]) if hasattr(fs, "evaluate_many") else \
+            [fs.evaluate(*r) for _, _, r in items]
+        for (arb, x, _), res in zip(items, outs):
+            arb._put(x, res)
 
 
 class GreedyForesightArbiter(_ForesightArbiter):

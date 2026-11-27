@@ -62,12 +62,14 @@ class ForesightStats:
     options: int = 0
     env_steps: int = 0
     seconds: float = 0.0
+    batches: int = 0
 
     def as_dict(self) -> dict[str, float]:
         c = max(self.calls, 1)
         return {"calls": self.calls, "options_per_call": self.options / c, "env_steps": self.env_steps,
                 "env_steps_per_call": self.env_steps / c, "seconds": self.seconds,
-                "seconds_per_call": self.seconds / c}
+                "seconds_per_call": self.seconds / c, "batches": self.batches,
+                "env_steps_per_s": self.env_steps / max(self.seconds, 1e-9)}
 
 
 class Foresight:
@@ -95,31 +97,43 @@ class Foresight:
     def evaluate(self, snap: Snapshot, perception_state: dict[str, np.ndarray] | None, task: str,
                  options: Sequence[Step], subgoal_checkpoint: str = "", tag: str = "") -> list[BranchResult | None]:
         """One BranchResult per option (None for escalate_replan / unknown skills)."""
+        return self.evaluate_many([(snap, perception_state, task, options, subgoal_checkpoint, tag)])[0]
+
+    def evaluate_many(self, requests: Sequence[tuple]) -> list[list[BranchResult | None]]:
+        """Batched ``evaluate`` over several live states (e.g. all envs of an eval batch at one tick):
+        rollouts of every (state, option) are packed together into the branch sim's envs.
+        Each request: (snap, perception_state, task, options, subgoal_checkpoint, tag)."""
         t0 = time.perf_counter()
-        self._n += 1
-        rec = StateRecord(state_id=f"live{self.seed}_{self._n}_{tag}", episode_id="live", step=int(snap.step),
-                          scene=snap.scene, goal="", subgoal="", snapshot_path="", frames_path="",
-                          current_skill=None, current_params=None, source="on_policy", split="test")
-        meta = {"task": task, "subgoal_checkpoint": subgoal_checkpoint}
-        ctx = self.br.ctx(task)
-        jobs: list[_Job | None] = []
-        for s, p in options:
-            if s == ESCALATE_SKILL or s not in self.lib:
-                jobs.append(None)
-                continue
-            v = self.lib.card(s).version
-            jobs.append(_Job(rec, meta, snap, perception_state, ctx, s, dict(p), v, branch_key(s, v, p),
-                             self.cfg.rollouts))
-        units = [(j, r) for j in jobs if j is not None for r in range(j.n)]
+        all_jobs: list[list[_Job | None]] = []
+        n_opt = 0
+        for snap, perception_state, task, options, subgoal_checkpoint, tag in requests:
+            self._n += 1
+            rec = StateRecord(state_id=f"live{self.seed}_{self._n}_{tag}", episode_id="live", step=int(snap.step),
+                              scene=snap.scene, goal="", subgoal="", snapshot_path="", frames_path="",
+                              current_skill=None, current_params=None, source="on_policy", split="test")
+            meta = {"task": task, "subgoal_checkpoint": subgoal_checkpoint}
+            ctx = self.br.ctx(task)
+            jobs: list[_Job | None] = []
+            for s, p in options:
+                if s == ESCALATE_SKILL or s not in self.lib:
+                    jobs.append(None)
+                    continue
+                v = self.lib.card(s).version
+                jobs.append(_Job(rec, meta, snap, perception_state, ctx, s, dict(p), v, branch_key(s, v, p),
+                                 self.cfg.rollouts))
+            all_jobs.append(jobs)
+            n_opt += len(options)
+        units = [(j, r) for jobs in all_jobs for j in jobs if j is not None for r in range(j.n)]
         B = self.sim.num_envs
         steps = 0
         for i in range(0, len(units), B):
             steps += self.br._run_units(units[i:i + B])
-        out = [self.br._result(j) if j is not None else None for j in jobs]
-        self.stats.calls += 1
-        self.stats.options += len(options)
+        out = [[self.br._result(j) if j is not None else None for j in jobs] for jobs in all_jobs]
+        self.stats.calls += len(requests)
+        self.stats.options += n_opt
         self.stats.env_steps += int(steps)
         self.stats.seconds += time.perf_counter() - t0
+        self.stats.batches += 1
         return out
 
     def scores(self, results: Sequence[BranchResult | None], skills: Sequence[str]) -> tuple[np.ndarray, float]:
