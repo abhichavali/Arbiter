@@ -84,6 +84,10 @@ class LabelConfig:
     no_option_thresh: float = 0.35
     no_option_temp: float = 0.07
     no_option_exclude: list[str] = field(default_factory=lambda: [SAFE_SKILL, ESCALATE_SKILL])
+    # v2 (Isaac kill test v1: 606/800 escalations were "escalate_replan is the argmax" loops): fixed small q for the
+    # fallbacks instead of q(escalate)=no_option / branched q(retreat). None = v1 behaviour.
+    escalate_q: float | None = None
+    retreat_q: float | None = None
     good_thresh: float = 0.5  # options above this are "good" (dropped for explicit no-option examples)
     safe_default_q: float = 0.2  # q for retreat_and_hold when it is not a branched library skill
     # option subsets

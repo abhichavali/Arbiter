@@ -296,6 +296,9 @@ def run_batch(sim: SimBackend, library: SkillLibrary, episodes: Sequence[EvalEpi
     timed = _Timed(sim)
     scene = sim.scene_info()
     vocab = vocab_from_scene(scene)
+    idle0 = n > 0 and episodes[0] is None  # Isaac slot 0 idles (env-0 fall-through bug, see run_episodes)
+    if idle0:
+        episodes = [replace(episodes[1], episode_id="__idle_slot0__")] + list(episodes[1:])
     seeds = [e.seed for e in episodes] + [10**9 + k for k in range(B - n)]
     sim.reset(seeds)
     perc = make_perception(sim) if cfg.perception else None
@@ -314,6 +317,8 @@ def run_batch(sim: SimBackend, library: SkillLibrary, episodes: Sequence[EvalEpi
         ph = PlannerHandle(planner, cfg, ft.goal, library.cards(), guard)
         envs.append(_Env(ep, ctx, ft.goal, subgoals, ph, method.make_arbiter(e, ep), Switcher(cfg.switch),
                          deque(maxlen=cfg.n_frames), list(ep.disturbances)))
+    if idle0:
+        envs[0].ended, envs[0].end_step = True, 0
     timing = {"arbiter_ms": [], "planner_s": [], "control_step_ms": [], "sim_step_ms": [], "render_ms": []}
     t_wall0 = time.perf_counter()
     t = 0
@@ -380,8 +385,12 @@ def run_batch(sim: SimBackend, library: SkillLibrary, episodes: Sequence[EvalEpi
     timing["render_ms"] = [x * 1e3 for x in timed.render_s]
     wall = time.perf_counter() - t_wall0
     out = []
-    for env in envs:
-        out.append(_result(env, method, cfg, timing, wall, n))
+    for k, env in enumerate(envs):
+        if idle0 and k == 0:
+            continue
+        r = _result(env, method, cfg, timing, wall, n)
+        r.outcome["env_slot"] = k
+        out.append(r)
     return out
 
 
@@ -657,7 +666,13 @@ def run_episodes(sim: SimBackend, library: SkillLibrary, episodes: Sequence[Eval
                  log: Callable[[str], None] = lambda s: None) -> list[EpisodeResult]:
     out: list[EpisodeResult] = []
     B = sim.num_envs
-    for i in range(0, len(episodes), B):
-        out += run_batch(sim, library, episodes[i:i + B], method, cfg, data_cfg, decomposer, log=log)
+    # Isaac env slot 0: an object parked (absent) and later re-placed near its spawn xy falls through the counter in
+    # slot 0 only (measured 2026-11-27, root cause in cove/envs/isaac.py open) -> slot 0 idles, B-1 episodes per batch.
+    skip0 = getattr(sim, "name", "") == "isaac" and B > 1
+    step = B - 1 if skip0 else B
+    for i in range(0, len(episodes), step):
+        chunk = list(episodes[i:i + step])
+        out += run_batch(sim, library, ([None] + chunk) if skip0 else chunk, method, cfg, data_cfg, decomposer,
+                         log=log)
         log(f"[eval] {method.name}: {len(out)}/{len(episodes)} episodes")
     return out

@@ -42,6 +42,21 @@ from .loop import DisturbanceEvent, EvalEpisode, LoopConfig, run_episodes
 from .methods import BuildContext, build_method, build_vlm_arbiter, method_available
 
 REPO = Path(__file__).resolve().parents[2]
+
+
+def _code_sha1() -> dict[str, str]:
+    import hashlib
+
+    out = {}
+    for rel in ("cove/skills/scripted.py", "cove/envs/isaac.py", "cove/eval/loop.py", "cove/data/branch.py"):
+        try:
+            out[rel] = hashlib.sha1((REPO / rel).read_bytes()).hexdigest()
+        except OSError:
+            out[rel] = "missing"
+    return out
+
+
+CODE_SHA1_AT_START = _code_sha1()  # code state this process loaded (box copy has no git)
 SCHEMA = "cove.eval.result/v1"
 EXPERIMENTS = ("fidelity", "disturbance_recovery", "contingency_ablation", "generalization", "calibration",
                "scaling", "seam_gap", "latency", "abstraction")
@@ -315,7 +330,8 @@ def write_result(env: Env, exp: str, body: dict[str, Any], seeds: Sequence[int] 
            "privileged_skills": bool(env.data_cfg.privileged_skills),
            "finding": not mock and not env.cfg.get("smoke"), "smoke": bool(env.cfg.get("smoke")),
            "stamp": MOCK_STAMP if mock else ("smoke run: not a finding" if env.cfg.get("smoke") else ""),
-           "git": git_info(), "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
+           "git": git_info(), "code_sha1_at_start": CODE_SHA1_AT_START, "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
+           "isaac_slot0_idle": env.backend == "isaac",
            "config": {"eval": env.cfg, "data_privileged_skills": env.data_cfg.privileged_skills,
                       "library_version": env.library.version, "library": [c.name for c in env.library.cards()],
                       **(extra_cfg or {})},

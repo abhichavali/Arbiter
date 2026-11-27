@@ -97,6 +97,21 @@ def no_option_value(q: np.ndarray, skills: Sequence[str], cfg: LabelConfig) -> f
     return _sig((cfg.no_option_thresh - m) / cfg.no_option_temp)
 
 
+def finalize_q(q: np.ndarray, skills: Sequence[str], cfg: LabelConfig) -> tuple[np.ndarray, float]:
+    """Fallback options' q after the branched ones are known: returns (q, no_option). v1: q(escalate) = no_option;
+    v2 (``escalate_q`` / ``retreat_q`` set): fixed small values, no_option stays its own label."""
+    q = np.asarray(q, dtype=np.float32).copy()
+    no = no_option_value(q, skills, cfg)
+    esc = getattr(cfg, "escalate_q", None)
+    ret = getattr(cfg, "retreat_q", None)
+    for k, s in enumerate(skills):
+        if s == ESCALATE_SKILL:
+            q[k] = no if esc is None else esc
+        elif s == SAFE_SKILL and ret is not None:
+            q[k] = ret
+    return q, float(no)
+
+
 def on_track_value(q: np.ndarray, skills: Sequence[str], cur: int | None, cfg: LabelConfig) -> float:
     if cur is None:
         return float("nan")
@@ -218,8 +233,7 @@ class Labeler:
         options: list[Option] = [c.to_option(f"o{i:02d}", kind) for i, (c, kind, _, _) in enumerate(items)]
         skills = [o.skill for o in options]
         q = np.array([0.0 if v is None else v for _, _, v, _ in items], dtype=np.float32)
-        no = no_option_value(q, skills, lc)
-        q[[i for i, s in enumerate(skills) if s == ESCALATE_SKILL]] = no
+        q, no = finalize_q(q, skills, lc)
         cur_i = next((i for i, (_, _, _, x) in enumerate(items) if cur is not None and x is cur), None)
         ot = on_track_value(q, skills, cur_i, lc)
         return LabeledExample(
