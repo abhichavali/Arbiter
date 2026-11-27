@@ -85,6 +85,7 @@ label:
   good_thresh: 0.5
   safe_default_q: 0.2
   examples_per_state: 2
+  goal_pos_extra_examples: 3     # v2: goal_reached positives were 14% and the head's recall@0.8 only 0.48 on val
   no_option_example_prob: 0.3
   subset_min: 4
   subset_max: 16

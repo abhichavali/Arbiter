@@ -1,0 +1,73 @@
+# arbiter_v2.yaml with model.fast=false for batched closed-loop eval (see arbiter_eval_eager.yaml)
+model:
+  repo: vllm-sr/d3-mini
+  revision: df99bf4ca4418bc6908ee68e9b7479af1f3b8800
+  fallbacks:
+  - vllm-sr/d3-flash
+  - h2oai/h2o-lightning-4b
+  device: cuda:0
+  readout_mode: packed
+  q_mode: sigmoid
+  cache_dir: null
+  fast: false
+  inference_fp8: none
+  cpu_threads: 8
+prompt:
+  n_frames: 2
+  stereo: false
+  image_hw:
+  - 256
+  - 256
+  max_options: 16
+  subset_min: 4
+  subset_max: 16
+  include_done_when: true
+  include_option_list_in_noul: true
+  packed_style: terse
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules: .*language_model.*\.(q_proj|k_proj|v_proj|o_proj|in_proj_qkv|in_proj_z|out_proj|gate_proj|up_proj|down_proj)$
+train:
+  lr: 0.0001
+  affine_lr: 0.01
+  weight_decay: 0.0
+  batch_size: 2
+  grad_accum: 4
+  epochs: 2
+  max_steps: null
+  warmup_steps: 20
+  grad_clip: 1.0
+  bf16: true
+  gradient_checkpointing: true
+  seed: 0
+  log_every: 10
+  eval_every: 200
+  keep_checkpoints: 2
+  smoke_steps: 5
+  est_sec_per_example: 0.32
+  est_sec_per_example_packed: 0.32
+  est_sec_per_example_per_question: 1.33
+loss_weights:
+  choice: 1.0
+  on_track: 0.5
+  goal_reached: 1.0
+  no_option: 0.5
+calibration:
+  objective: nll
+switching:
+  margin: 0.15
+  patience: 3
+  min_dwell: 2
+  on_track_threshold: 0.25
+  off_track_patience: 2
+  goal_threshold: 0.8
+  goal_patience: 2
+  no_option_threshold: 0.7
+  no_option_patience: 2
+  min_alt_q: 0.2
+  escalate_on_argmax: false
+gates:
+  latency_p95_ms: 80
+  ece_max: 0.1

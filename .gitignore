@@ -11,3 +11,4 @@ checkpoints/
 .env
 *.egg-info/
 runs_remote/
+remote_backup/

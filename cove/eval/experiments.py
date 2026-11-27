@@ -207,6 +207,9 @@ def make_episodes(env: Env, eval_set: str = "test", n: int | None = None, kinds:
     if env.cfg.get("eval_split", "test") == "val":  # sweeps tune on VALIDATION seeds only
         base = c.seed_base["val"] + (0 if eval_set == "test" else 500_000)
         eval_set = f"val_{eval_set}"
+    if env.cfg.get("eval_split", "test") == "train":  # DAgger collection on TRAIN-range seeds (beyond collect's)
+        base = c.seed_base["train"] + 100_000
+        eval_set = f"train_{eval_set}"
     tr = [(c.seed_base["train"], c.seed_base["val"]), (c.seed_base["val"], c.seed_base["test"])]
     test_lo = min(c.seed_base["test"], c.heldout_seed_base)
     tasks = [t for t in (tasks or env.cfg.get("tasks") or c.tasks) if t in env.data_cfg.plans]
@@ -218,7 +221,9 @@ def make_episodes(env: Env, eval_set: str = "test", n: int | None = None, kinds:
     for i in range(off, off + n):
         seed = int(base) + i
         # test split: never a train/val seed; val split (sweeps): never a train seed and never a TEST seed
-        bad = tr[:1] + [(test_lo, 10**12)] if env.cfg.get("eval_split", "test") == "val" else tr
+        split_ = env.cfg.get("eval_split", "test")
+        bad = (tr[:1] + [(test_lo, 10**12)] if split_ == "val" else
+               [(c.seed_base["val"], 10**12)] if split_ == "train" else tr)
         assert not any(a <= seed < b for a, b in bad), "eval seed inside a forbidden seed range"
         task = tasks[i % len(tasks)]
         rng = np.random.default_rng([seed, 99])
@@ -257,6 +262,8 @@ def run_method(env: Env, name: str, episodes: Sequence[EvalEpisode], loop_cfg: L
         rec = EpisodeRecorder(env.data_cfg, loop_cfg, env.out / "frames" / exp / f"{name}{'__' + cond if cond else ''}",
                               name)
         m = rec.wrap_method(m)
+    sj = env.bc._stage_judge
+    sj0 = (sj.stats.calls, sj.stats.usd, len(sj.stats.latency_s), dict(sj.stats.tokens)) if sj is not None else None
     t0 = time.perf_counter()
     res = run_episodes(rec.wrap_sim(env.sim) if rec else env.sim, lib, episodes, m, loop_cfg, env.data_cfg, decomposer,
                        log=lambda s: env.log(f"[{exp}{'/' + cond if cond else ''}] {s}"))
@@ -269,6 +276,15 @@ def run_method(env: Env, name: str, episodes: Sequence[EvalEpisode], loop_cfg: L
         for r in res:
             f.write(json.dumps(to_jsonable({"outcome": r.outcome, "trace": r.trace})) + "\n")
     compute = m.stats_fn([]) if m.stats_fn else {}
+    sj = env.bc._stage_judge if sj0 is None else sj
+    if sj is not None and sj0 is not None:
+        lat = np.asarray(sj.stats.latency_s[sj0[2]:] or [np.nan])
+        n_ep = max(len(res), 1)
+        compute = {**(compute or {}), "stage_judge": {
+            "calls": sj.stats.calls - sj0[0], "calls_per_episode": (sj.stats.calls - sj0[0]) / n_ep,
+            "usd": sj.stats.usd - sj0[1], "usd_per_call": (sj.stats.usd - sj0[1]) / max(sj.stats.calls - sj0[0], 1),
+            "latency_p50_s": float(np.nanpercentile(lat, 50)), "latency_p95_s": float(np.nanpercentile(lat, 95)),
+            "tokens": {k: sj.stats.tokens[k] - sj0[3].get(k, 0) for k in sj.stats.tokens}}}
     return {"available": True, "privileged": m.privileged, "labels": m.labels, "spec": spec,
             "outcomes": [r.outcome for r in res], "traces": [r.trace for r in res], "wall_s": wall,
             "compute": compute}
@@ -332,6 +348,10 @@ def write_result(env: Env, exp: str, body: dict[str, Any], seeds: Sequence[int] 
            "stamp": MOCK_STAMP if mock else ("smoke run: not a finding" if env.cfg.get("smoke") else ""),
            "git": git_info(), "code_sha1_at_start": CODE_SHA1_AT_START, "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
            "isaac_slot0_idle": env.backend == "isaac",
+           "planner_stage": ("tracked (PRIVILEGED mock-planner stage: diagnostic/secondary condition)"
+                             if (env.cfg.get("loop") or {}).get("planner_stage") == "tracked" else
+                             "arbiter (stage advances on the controller's own goal_reached; non-privileged)"),
+           "goal_source": (env.cfg.get("loop") or {}).get("goal_source", "method"),
            "config": {"eval": env.cfg, "data_privileged_skills": env.data_cfg.privileged_skills,
                       "library_version": env.library.version, "library": [c.name for c in env.library.cards()],
                       **(extra_cfg or {})},

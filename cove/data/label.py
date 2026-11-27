@@ -196,7 +196,8 @@ class Labeler:
         g = float(ev.get("subgoal_reached", False))
         g = lc.goal_reached_soft * g + (1 - lc.goal_reached_soft) * 0.5
         out = []
-        for _ in range(lc.examples_per_state):
+        n_ex = lc.examples_per_state + (int(getattr(lc, "goal_pos_extra_examples", 0)) if g > 0.5 else 0)
+        for _ in range(n_ex):
             k = int(rng.integers(lc.subset_min, lc.subset_max + 1)) - 2
             chosen: list[_Pooled] = [cur] if (cur is not None and cur in body) else []
             for x in body:

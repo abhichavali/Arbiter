@@ -93,6 +93,7 @@ class LabelConfig:
     # option subsets
     skip_incomplete: bool = True  # no examples for a state whose option pool is not fully branched
     examples_per_state: int = 2
+    goal_pos_extra_examples: int = 0  # extra option-subset examples for states whose subgoal is already reached
     no_option_example_prob: float = 0.3
     subset_min: int = 4
     subset_max: int = 32
