@@ -1,0 +1,343 @@
+"""One skill (or a set of skills, goal-conditioned) as a vectorized RL task over a ``SimBackend``.
+
+Observation groups (torch, on ``device``):
+- ``teacher``: features from privileged ``SimState`` (teacher actor input)
+- ``student``: stack of the last ``history`` feature frames from noisy perception
+  (``TorchPerception``: noise, drifting bias, latency, dropped readings, outliers)
+- ``critic``: teacher features (asymmetric critic; privileged is fine for the critic)
+
+Skill-specific inputs come from one ``cove.skills.spec.SkillSpec`` per skill and nothing else: success
+predicate (termination + success bonus), reward terms (``rewards.compile_reward``), terminate predicates +
+timeout, the init-sampler mix (case weights, fresh-reset probability). Without explicit ``specs`` each card is
+wrapped as its seed spec (legacy shaping: identical rewards to the previous per-skill ``potential``).
+
+Resets restore start snapshots from a ``StartBank`` (other skills' terminal, interrupted and
+disturbed states, all with the backend's dynamics randomization baked into the snapshot) or,
+for precondition-free cases, fresh randomized resets.
+
+Performance: ``SimBackend`` is numpy. When the backend has ``state_torch()`` / ``step_torch(a)``
+/ ``restore_many(snaps, groups)`` (IsaacSim does), the env uses them: actions and observations
+stay on the device, resets are one batched sim write. The shaped reward and the done_when
+predicate still run in numpy on one GPU->CPU copy of the state per step (port predicates to
+torch if the probe shows that copy matters).
+"""
+from __future__ import annotations
+
+import time
+from collections import defaultdict
+from typing import Any, Sequence
+
+import numpy as np
+import torch
+
+from cove.core.predicates import format_template
+from cove.core.types import ACTION_DIM, SimBackend, SimState, SkillCard
+from cove.envs.perception import PerceptionConfig
+from cove.skills.rl.bank import StartBank
+from cove.skills.rl.features import ObsSpec, SlotCtx, build_features, state_to_torch
+from cove.skills.rl.noise import TorchPerception
+from cove.skills.rl.rewards import CompiledReward, RewardConfig, compile_reward, success
+
+
+def slot_indices(card: SkillCard, params: dict[str, Any], names: Sequence[str]) -> tuple[int, int, float]:
+    """(obj index, dest index or -1, float param) for a card + params."""
+    objs = [p for p in card.params if p.type == "object"]
+    floats = [p for p in card.params if p.type == "float"]
+    oi = names.index(params[objs[0].name]) if objs else 0
+    di = names.index(params[objs[1].name]) if len(objs) > 1 else -1
+    fp = 0.0
+    if floats:
+        f = floats[0]
+        fp = float(params.get(f.name, 0.5 * (f.lo + f.hi)))
+    return oi, di, fp
+
+
+class SkillRLEnv:
+    def __init__(self, sim: SimBackend, cards: dict[str, SkillCard], bank: StartBank, spec: ObsSpec,
+                 device: str = "cpu", history: int = 8, perception: PerceptionConfig | None = None,
+                 reward: RewardConfig | None = None, seed: int = 0, reset_prob: float = 0.3,
+                 noise_scale: float = 1.0, max_restores_per_step: int | None = None,
+                 specs: dict[str, Any] | None = None):
+        from cove.skills.spec import default_reward, seed_spec
+
+        self.rcfg = reward or RewardConfig()
+        explicit = specs is not None
+        specs = dict(specs or {})
+        for s in spec.skills:
+            if s not in specs:
+                c = cards[s]
+                specs[s] = seed_spec(c, reward=default_reward(c, self.rcfg.success_bonus, self.rcfg.step_cost,
+                                                              self.rcfg.action_cost))
+        self.skill_specs = specs
+        cards = {**cards, **{s: specs[s].to_card() for s in spec.skills}}
+        self.sim, self.cards, self.bank, self.spec = sim, cards, bank, spec
+        self.device, self.history = device, history
+        self.num_envs = B = sim.num_envs
+        self.num_actions = ACTION_DIM
+        self.rng = np.random.default_rng(seed)
+        self.reset_prob = reset_prob
+        self.reset_p = np.array([specs[s].init_sampler.reset_prob if explicit else reset_prob for s in spec.skills])
+        self.rewards: list[CompiledReward] = [compile_reward(specs[s].reward, specs[s].object_params(),
+                                                             specs[s].float_params()) for s in spec.skills]
+        self.max_restores = max_restores_per_step  # Isaac: each restore call is a sim write; cap distinct snapshots
+        self.scene = sim.scene_info()
+        self.names = list(self.scene.names)
+        self.sizes_t = torch.tensor(spec.sizes, dtype=torch.float32, device=device)
+        self.noise = TorchPerception(B, len(self.names), perception, device=device, seed=seed, scale=noise_scale)
+        usable = [i for i, c in enumerate(bank.cases) if c.skill in spec.skills and
+                  (len(bank.snaps[i]) > 0 or self._fresh_ok(c))]
+        if not usable:
+            raise ValueError(f"no usable start cases for skills {spec.skills}")
+        self.case_ids = np.array(usable)
+        bw = list(getattr(bank, "weights", None) or [])
+        w = np.array([bw[i] if i < len(bw) else 1.0 for i in usable], float)
+        self.case_p = (w / w.sum()) if (len(w) and w.sum() > 0 and not np.allclose(w, w[0])) else None
+        self.max_steps = np.array([cards[s].max_steps for s in spec.skills])
+        self.max_episode_length = int(self.max_steps.max())
+        self.episode_length_buf = torch.zeros(B, dtype=torch.long, device=device)
+        self.cfg: dict[str, Any] = {}
+        # per-env task context (numpy for rewards, torch for obs)
+        self.case = np.zeros(B, np.int64)
+        self.skill_i = np.zeros(B, np.int64)
+        self.obj = np.zeros(B, np.int64)
+        self.dest = np.full(B, -1, np.int64)
+        self.param = np.zeros(B)
+        self.done_when: list[str] = [""] * B
+        self.failure: list[tuple[str, ...]] = [()] * B
+        self.oidx = np.zeros((B, 4), np.int64)  # object indices of the skill's object params (in order)
+        self.fval = np.zeros((B, 4))  # values of the skill's float params (in order)
+        self.gates: list[dict[str, str]] = [{} for _ in range(B)]  # gate template -> grounded expr
+        self.T = np.ones(B, np.int64)
+        self.prev_a = torch.zeros(B, ACTION_DIM, device=device)
+        self.hist = torch.zeros(B, history, spec.dim, device=device)
+        self.phi = np.zeros(B)
+        self.timing: dict[str, float] = defaultdict(float)
+        self.ep_stats: dict[str, list[float]] = defaultdict(list)
+        self._st: SimState | None = None
+        self._stt: dict[str, torch.Tensor] | None = None
+        self.reset_envs(np.arange(B))
+
+    @staticmethod
+    def _fresh_ok(case) -> bool:
+        return not case.prefix and case.disturb is None
+
+    # ---------------------------------------------------------------- resets
+    def reset_envs(self, ids: np.ndarray) -> None:
+        if not len(ids):
+            return
+        t0 = time.perf_counter()
+        ids = np.asarray(ids, np.int64)
+        cases = (self.case_ids[self.rng.integers(len(self.case_ids), size=len(ids))] if self.case_p is None else
+                 self.case_ids[self.rng.choice(len(self.case_ids), size=len(ids), p=self.case_p)])
+        fresh = np.array([self._fresh_ok(self.bank.cases[c]) and
+                          (len(self.bank.snaps[c]) == 0 or
+                           self.rng.random() < self.reset_p[self.spec.skills.index(self.bank.cases[c].skill)])
+                          for c in cases])
+        if fresh.any():
+            self.sim.reset(list(self.rng.integers(0, 2**31 - 1, size=int(fresh.sum()))), env_ids=list(ids[fresh]))
+        groups: dict[int, list[int]] = defaultdict(list)
+        for e, c, f in zip(ids, cases, fresh):
+            if not f:
+                k = int(self.rng.integers(len(self.bank.snaps[c])))
+                groups[(int(c), k)].append(int(e))
+        if self.max_restores is not None and len(groups) > self.max_restores:
+            keys = list(groups)
+            keep = [keys[i] for i in self.rng.choice(len(keys), self.max_restores, replace=False)]
+            merged: dict = {k: list(groups[k]) for k in keep}
+            for k in keys:
+                if k not in merged:  # reassign to a kept snapshot (case changes accordingly)
+                    tgt = keep[int(self.rng.integers(len(keep)))]
+                    merged[tgt] += groups[k]
+                    for e in groups[k]:
+                        cases[np.nonzero(ids == e)[0][0]] = tgt[0]
+            groups = merged
+        if groups and hasattr(self.sim, "restore_many"):  # Isaac: one batched write for all groups
+            keys = list(groups)
+            self.sim.restore_many([self.bank.snaps[c][k] for c, k in keys], [groups[k] for k in keys])
+        else:
+            for (c, k), es in groups.items():  # one restore call per distinct snapshot
+                self.sim.restore(self.bank.snaps[c][k], es)
+        for e, c in zip(ids, cases):
+            case = self.bank.cases[c]
+            card = self.cards[case.skill]
+            self.case[e] = c
+            self.skill_i[e] = self.spec.skills.index(case.skill)
+            self.obj[e], self.dest[e], self.param[e] = slot_indices(card, case.params, self.names)
+            sp = self.skill_specs[case.skill]
+            self.done_when[e] = format_template(sp.success, case.params)
+            self.failure[e] = tuple(format_template(f, case.params) for f in sp.terminate.failure)
+            self.T[e] = sp.max_steps
+            for k, pn in enumerate(sp.object_params()[:4]):
+                self.oidx[e, k] = self.names.index(case.params[pn])
+            for k, p in enumerate([p for p in sp.params if p.type == "float"][:4]):
+                self.fval[e, k] = float(case.params.get(p.name, sp.param_defaults.get(
+                    p.name, 0.5 * (p.lo + p.hi) if p.lo is not None and p.hi is not None else 0.0)))
+            self.gates[e] = {t.gate: format_template(t.gate, case.params) for t in sp.reward if t.gate}
+        tid = torch.as_tensor(ids, device=self.device)
+        self.episode_length_buf[tid] = 0
+        self.prev_a[tid] = 0.0
+        self.noise.reset(tid)
+        self._fresh_hist = getattr(self, "_fresh_hist", np.zeros(self.num_envs, bool))
+        self._fresh_hist[ids] = True
+        self.timing["reset"] += time.perf_counter() - t0
+        st, self._stt = self._read_state()
+        self._st = st
+        self.phi[ids] = self._potential(st, ids)
+
+    def _potential(self, st: SimState, ids: np.ndarray) -> np.ndarray:
+        """Spec reward potential (phi) per env, skill by skill."""
+        out = np.zeros(len(ids))
+        for si, name in enumerate(self.spec.skills):
+            m = self.skill_i[ids] == si
+            if m.any():
+                e = ids[m]
+                sub = st.select(e)
+                gates = {}
+                for g in {t.gate for t in self.rewards[si].potential if t.gate}:
+                    gates[g] = success([self.gates[k].get(g, "false") for k in e], sub, self.scene)
+                out[m] = self.rewards[si].phi(sub, self.scene, self.oidx[e], self.fval[e], gates)
+        return out
+
+    def _failed(self, st: SimState) -> np.ndarray:
+        out = np.zeros(self.num_envs, bool)
+        if not any(self.failure):
+            return out
+        k = max(len(f) for f in self.failure)
+        for j in range(k):
+            out |= success([f[j] if j < len(f) else "false" for f in self.failure], st, self.scene)
+        return out
+
+    # ---------------------------------------------------------------- obs
+    def _ctx(self) -> SlotCtx:
+        d = self.device
+        return SlotCtx(torch.as_tensor(self.skill_i, device=d), torch.as_tensor(self.obj, device=d),
+                       torch.as_tensor(self.dest, device=d), torch.as_tensor(self.param, dtype=torch.float32, device=d),
+                       self.episode_length_buf.float() / torch.as_tensor(self.T, dtype=torch.float32, device=d),
+                       self.prev_a)
+
+    def _read_state(self) -> tuple[SimState, dict[str, torch.Tensor] | None]:
+        """(numpy SimState for rewards/predicates, torch dict for obs or None). With
+        ``state_torch`` the obs path stays on the device; the numpy copy is made from it once."""
+        if hasattr(self.sim, "state_torch"):
+            stt = self.sim.state_torch()
+            np_ = lambda x: x.detach().cpu().numpy()  # noqa: E731
+            st = SimState(**{k: (np_(stt[k]).astype(np.float64) if k != "step" else np_(stt[k]))
+                             for k in SimState.__dataclass_fields__})
+            stt = {k: (v.to(self.device, torch.float32) if k != "obj_valid" else v.to(self.device))
+                   for k, v in stt.items() if k in ("ee_pos", "ee_quat", "gripper_width", "obj_pos", "obj_quat",
+                                                    "obj_valid")}
+            return st, stt
+        return self.sim.state(), None
+
+    def _observe(self, st: SimState, stt: dict[str, torch.Tensor] | None = None) -> dict[str, torch.Tensor]:
+        t0 = time.perf_counter()
+        stt = stt if stt is not None else state_to_torch(st, self.device)
+        ctx = self._ctx()
+        teacher = build_features(stt, ctx, self.spec, self.sizes_t)
+        noisy = build_features(self.noise.observe(stt), ctx, self.spec, self.sizes_t)
+        fh = torch.as_tensor(self._fresh_hist, device=self.device)
+        self.hist = torch.roll(self.hist, -1, dims=1)
+        self.hist[:, -1] = noisy
+        if fh.any():
+            self.hist[fh] = noisy[fh][:, None].expand(-1, self.history, -1)
+            self._fresh_hist[:] = False
+        self.timing["obs"] += time.perf_counter() - t0
+        return {"teacher": teacher, "student": self.hist.reshape(self.num_envs, -1), "critic": teacher,
+                "student_frame": noisy}
+
+    def get_observations(self) -> dict[str, torch.Tensor]:
+        if self._st is None:
+            self._st, self._stt = self._read_state()
+        return self._observe(self._st, self._stt)
+
+    # ---------------------------------------------------------------- step
+    def step(self, actions: torch.Tensor) -> tuple[dict[str, torch.Tensor], torch.Tensor, torch.Tensor, dict]:
+        t0 = time.perf_counter()
+        a = actions.detach().clamp(-1.0, 1.0)
+        a_np = a.cpu().numpy().astype(np.float64)
+        if hasattr(self.sim, "step_torch"):
+            self.sim.step_torch(a)
+        else:
+            self.sim.step(a_np)
+        t1 = time.perf_counter()
+        st, stt = self._read_state()
+        t2 = time.perf_counter()
+        self.timing["sim_step"] += t1 - t0
+        self.timing["sim_state"] += t2 - t1
+        ids = np.arange(self.num_envs)
+        phi = self._potential(st, ids)
+        ok = success(self.done_when, st, self.scene)
+        failed = self._failed(st) & ~ok
+        a2 = (a_np ** 2).sum(-1)
+        step_r = np.zeros(self.num_envs)
+        for si in range(len(self.spec.skills)):
+            m = self.skill_i == si
+            if m.any():
+                step_r[m] = self.rewards[si].step_reward(ok[m], failed[m], a2[m])
+        r = self.rcfg.shaping * (phi - self.phi) + step_r
+        self.phi = phi
+        self.episode_length_buf += 1
+        t_np = self.episode_length_buf.cpu().numpy()
+        timeout = (t_np >= self.T) & ~ok & ~failed
+        done = ok | timeout | failed
+        self.timing["reward"] += time.perf_counter() - t2
+        self.prev_a = a.clone()
+        extras: dict[str, Any] = {"time_outs": torch.as_tensor(timeout, device=self.device),
+                                  "success": torch.as_tensor(ok, device=self.device),
+                                  "failed": torch.as_tensor(failed, device=self.device), "log": {}}
+        d_ids = np.nonzero(done)[0]
+        if len(d_ids):
+            for e in d_ids:
+                sk = self.spec.skills[self.skill_i[e]]
+                self.ep_stats[f"success/{sk}"].append(float(ok[e]))
+                self.ep_stats[f"length/{sk}"].append(float(t_np[e]))
+                self.ep_stats[f"failed/{sk}"].append(float(failed[e]))
+            self.reset_envs(d_ids)
+            st, stt = self._st, self._stt
+        self._st, self._stt = st, stt
+        obs = self._observe(st, stt)
+        return (obs, torch.as_tensor(r, dtype=torch.float32, device=self.device),
+                torch.as_tensor(done, device=self.device), extras)
+
+    def pop_stats(self) -> dict[str, float]:
+        out = {k: float(np.mean(v)) for k, v in self.ep_stats.items() if v}
+        out.update({f"time/{k}": v for k, v in self.timing.items()})
+        self.ep_stats.clear()
+        self.timing.clear()
+        return out
+
+
+class RslRlVecEnv:
+    """Adapter to ``rsl_rl.env.VecEnv`` (rsl-rl-lib==3.1.2, pinned by Isaac Lab v2.3.2):
+    observations as a ``tensordict.TensorDict`` of groups, ``step -> (obs, rew, dones, extras)``
+    with ``extras["time_outs"]`` for truncations; auto-resets (the runner never calls reset).
+    Use ``obs_groups={"policy": ["teacher"], "critic": ["critic"]}`` for PPO and
+    ``{"policy": ["student"], "teacher": ["teacher"]}`` for rsl_rl's ``DistillationRunner``."""
+
+    def __init__(self, env: SkillRLEnv):
+        from rsl_rl.env import VecEnv  # noqa: F401  (import check; rsl_rl is remote-only)
+        self.env = env
+        self.num_envs, self.num_actions = env.num_envs, env.num_actions
+        self.max_episode_length = env.max_episode_length
+        self.device = env.device
+        self.cfg = {}
+
+    @property
+    def episode_length_buf(self) -> torch.Tensor:
+        return self.env.episode_length_buf
+
+    @episode_length_buf.setter
+    def episode_length_buf(self, v: torch.Tensor) -> None:  # init_at_random_ep_len writes this
+        self.env.episode_length_buf = v.to(self.env.episode_length_buf.device).long()
+
+    def _td(self, obs: dict[str, torch.Tensor]):
+        from tensordict import TensorDict
+        return TensorDict({k: v for k, v in obs.items() if k != "student_frame"}, batch_size=[self.num_envs])
+
+    def get_observations(self):
+        return self._td(self.env.get_observations())
+
+    def step(self, actions: torch.Tensor):
+        obs, r, d, ex = self.env.step(actions)
+        ex["log"] = {f"/{k}": v for k, v in self.env.pop_stats().items()} if self.env.ep_stats else {}
+        return self._td(obs), r, d.long(), ex

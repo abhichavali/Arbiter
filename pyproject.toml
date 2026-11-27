@@ -1,0 +1,23 @@
+[project]
+name = "cove"
+version = "0.0.1"
+description = "COVE-Arbiter-4B: typed decision model between a VLM planner and RL micro-policies"
+requires-python = ">=3.10"
+dependencies = ["numpy", "scipy", "pydantic>=2", "pyyaml", "pillow"]
+
+[project.optional-dependencies]
+planner = ["anthropic"]
+train = ["torch", "transformers", "peft", "accelerate"]
+dev = ["pytest"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["cove*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["gpu: needs the remote 5090", "api: makes paid Anthropic API calls"]
+addopts = "-m 'not gpu and not api'"
