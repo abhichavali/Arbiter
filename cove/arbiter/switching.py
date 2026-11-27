@@ -44,6 +44,10 @@ class SwitchConfig:
     no_option_threshold: float = 0.7
     no_option_patience: int = 2
     min_alt_q: float = 0.2  # below this, "off track" escalates instead of switching
+    # False: escalate_replan never wins by argmax (start / margin); escalation only via the no_option rule or
+    # off-track-without-alternative. (Isaac kill test v1: 606 of 800 escalations were "start; best option is
+    # escalate_replan" loops.)
+    escalate_on_argmax: bool = True
 
 
 @dataclass(frozen=True)
@@ -85,6 +89,9 @@ def switch_step(out: ArbiterOutput, state: SwitchState, cfg: SwitchConfig = Swit
     if len(ids) == 0:
         return escalate("empty option set")
 
+    if not cfg.escalate_on_argmax and esc and len(esc) < len(ids):
+        q = q.copy()
+        q[[i for i, x in enumerate(ids) if x in esc]] = -np.inf
     order = np.argsort(-q, kind="stable")
     best = int(order[0])
     if state.current_id is None or state.current_id not in ids:

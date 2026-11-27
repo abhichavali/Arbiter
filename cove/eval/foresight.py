@@ -141,10 +141,9 @@ class Foresight:
             if br is None:
                 continue
             q[k] = float(np.mean(br.success)) if self.cfg.score == "success" else q_value(br, lc)
-        no = no_option_value(q, list(skills), lc)
-        for k, s in enumerate(skills):
-            if s == ESCALATE_SKILL:
-                q[k] = no
+        from cove.data.label import finalize_q
+
+        q, no = finalize_q(q, list(skills), lc)
         return q, float(no)
 
 
