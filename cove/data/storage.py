@@ -112,7 +112,9 @@ def save_state_frames(path: Path, seq: Sequence[Frames]) -> None:
         out["wrist"] = np.stack([sq(f.wrist) for f in seq]).astype(np.uint8)
     if all(f.step is not None for f in seq):
         out["step"] = np.array([int(np.asarray(f.step).reshape(-1)[0]) for f in seq])
-    np.savez_compressed(path, **out)
+    # Uncompressed: zlib on (N,256,256,3) x 2 cams cost ~85 ms/state and was 42 % of Isaac collect time
+    # (profiled on the 5090); disk is cheap (~1.5 MB/state at N=4 stereo 256 px).
+    np.savez(path, **out)
 
 
 def load_state_frames(path: str | Path) -> list[Frames]:

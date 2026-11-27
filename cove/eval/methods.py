@@ -44,7 +44,20 @@ class BuildContext:
     render_hw: tuple[int, int] = (240, 320)
     scene: str = "counter"
     ledger: Any = None
+    branch_remote: str | None = None  # host:port of cove.eval.branch_server (required on isaac: one sim per process)
     _branch_sim: SimBackend | None = None
+
+    def foresight(self, fc: ForesightConfig, library: SkillLibrary | None = None, data_cfg: DataConfig | None = None):
+        """Foresight (local branch sim) or RemoteForesight (separate Isaac process) for this config."""
+        dc = data_cfg or self.data_cfg
+        if self.branch_remote:
+            from .branch_server import RemoteForesight
+
+            return RemoteForesight(self.branch_remote, dc, fc)
+        if self.backend == "isaac":
+            raise RuntimeError("isaac: greedy foresight / oracle / decomposition need a branch server "
+                               "(one IsaacSim per process): start cove.eval.branch_server and set branch_remote")
+        return Foresight(self.branch_sim(), library or self.library, dc, fc)
 
     def branch_sim(self) -> SimBackend:
         """Separate SimBackend used for foresight / oracle / decomposition branching."""
@@ -173,7 +186,7 @@ def build_method(name: str, spec: dict[str, Any], bc: BuildContext, loop_cfg: An
                              horizon_steps=(spec.get("horizon_steps") if oracle else int(spec.get("horizon_steps", 60))),
                              follow_up_horizon=int(spec.get("follow_up_horizon", 150 if oracle else 0)),
                              score=spec.get("score", "qhat"))
-        fs = Foresight(bc.branch_sim(), bc.library, bc.data_cfg, fc)
+        fs = bc.foresight(fc)
         every = int(spec.get("every_ticks", 1))
         cls = OracleSwitchingArbiter if oracle else GreedyForesightArbiter
         labels.update(privileged=True, privileged_reason="branches the live simulator state (sim-only)",

@@ -486,7 +486,9 @@ def _tick(sim, envs: list[_Env], active: list[int], t: int, tick: int, st, metho
     walls: dict[int, float] = {}
     groups: dict[int, list[int]] = {}
     for e in xs:
-        groups.setdefault(id(envs[e].arbiter), []).append(e)
+        a_ = envs[e].arbiter  # privileged foresight controllers (one per env) group by their shared Foresight
+        gk = id(a_.fs) if getattr(a_, "privileged", False) and getattr(a_, "fs", None) is not None else id(a_)
+        groups.setdefault(gk, []).append(e)
     for _, es in groups.items():
         arb = envs[es[0]].arbiter
         for e in es:
@@ -495,11 +497,21 @@ def _tick(sim, envs: list[_Env], active: list[int], t: int, tick: int, st, metho
         if getattr(arb, "privileged", False):
             for e in es:
                 env = envs[e]
-                arb.bind(PrivilegedContext(sim, e, env.spec.task, env.ctx, tick, t, _subgoal_cp(env), perc,
-                                           env.running))
+                env.arbiter.bind(PrivilegedContext(sim, e, env.spec.task, env.ctx, tick, t, _subgoal_cp(env), perc,
+                                                   env.running))
+            if len(es) > 1 and hasattr(envs[es[0]].arbiter, "_request"):  # batch branching across envs
+                from .baselines import prefetch_many
+
+                t0 = time.perf_counter()
+                prefetch_many([(envs[e].arbiter, xs[e]) for e in es])
+                pre_ms = (time.perf_counter() - t0) * 1e3 / len(es)
+            else:
+                pre_ms = 0.0
+            for e in es:
+                arb = envs[e].arbiter
                 t0 = time.perf_counter()
                 outs[e] = arb.decide(xs[e])
-                walls[e] = (time.perf_counter() - t0) * 1e3
+                walls[e] = (time.perf_counter() - t0) * 1e3 + pre_ms
         elif len(es) > 1 and hasattr(arb, "decide_batch"):
             t0 = time.perf_counter()
             res = arb.decide_batch([xs[e] for e in es])

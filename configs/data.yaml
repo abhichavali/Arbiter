@@ -1,6 +1,6 @@
 # Data engine (cove/data). States are stored, labels are derived (relabel on library change).
 library: cove.skills.defaults:default_library  # module:function -> SkillLibrary (called with privileged=...)
-privileged_skills: true                 # scripted skills read SimState (must be labeled in results)
+privileged_skills: false                # noisy-state scripted skills (perception model); kill test plan of record
 level: mid    # skill abstraction level: coarse | mid | fine. Non-mid levels replace `library` and `plans`
               # with cove.skills.levels' (library_for / plan_for); CLI override: --level fine
 
@@ -14,7 +14,7 @@ collect:
   heldout_seed_base: 3000000
   max_episode_steps: 700
   n_frames: 4                      # last-N stereo instants per state, rendered at the Arbiter rate (~8 Hz)
-  render_hw: [240, 320]
+  render_hw: [256, 256]             # rendered directly at the Arbiter input size (mono used, stereo stored)
   record_every_ticks: 2
   record_prob: 1.0
   epsilon: 0.15                    # random option at a chunk boundary

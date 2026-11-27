@@ -232,12 +232,21 @@ def execute_plan(sim: SimBackend, lib: SkillLibrary, steps: Sequence[Step], env_
             "steps": int(sum(k for _, k in chunks))}
 
 
+def task_success(sim: SimBackend, task: str) -> str:
+    """Success predicate of ``task`` on any backend (MockSim keeps its SceneConfig in ``sim.cfg``;
+    IsaacSim's ``cfg`` is an IsaacSimCfg, so look the scene up by name)."""
+    cfg = getattr(sim, "cfg", None)
+    if cfg is not None and hasattr(cfg, "task"):
+        return cfg.task(task).success
+    from cove.envs.scenes import get_scene
+
+    return get_scene(sim.scene_info().name).task(task).success
+
+
 def run_task(sim: SimBackend, level: str, task: str, env_ids: Sequence[int], privileged: bool = True,
              perception: Any = None, lib: SkillLibrary | None = None, **kw) -> dict:
     lib = lib or library_for(level, privileged)
-    spec = sim.cfg.task(task) if hasattr(sim, "cfg") else None
-    succ = spec.success if spec is not None else None
-    return execute_plan(sim, lib, plan_for(level, task), env_ids, succ, perception=perception,
+    return execute_plan(sim, lib, plan_for(level, task), env_ids, task_success(sim, task), perception=perception,
                         max_chunks=kw.pop("max_chunks", MAX_CHUNKS[level]), **kw)
 
 
@@ -307,16 +316,107 @@ def prefix_library(level: str) -> SkillLibrary:
     return lib
 
 
+# ------------------------------------------------------------------ plan / recovery evaluation
+def _backend(sim: SimBackend) -> str:
+    return str(getattr(sim, "name", type(sim).__name__))
+
+
+def _perception(sim: SimBackend, seeds: Sequence[int]):
+    from cove.envs.perception import PerceptionModel
+
+    return PerceptionModel(sim.num_envs, len(sim.scene_info().objects), seeds=list(seeds))
+
+
+def _restore_all(sim: SimBackend, snaps: Sequence[Any], ids: Sequence[int]) -> None:
+    if hasattr(sim, "restore_many"):
+        sim.restore_many(list(snaps), [[int(e)] for e in ids])
+    else:
+        for e, sn in zip(ids, snaps):
+            sim.restore(sn, [int(e)])
+
+
+def _summ(res: dict, B: int) -> dict[str, Any]:
+    hist: dict[str, int] = {}
+    for s, _ in res["chunks"]:
+        hist[s] = hist.get(s, 0) + 1
+    return {"success": float(np.mean(res["success"])), "n": int(B), "chunks_mean": float(np.mean(res["n_chunks"])),
+            "steps_per_env": res["steps"] / max(B, 1), "chunk_hist": hist}
+
+
+def evaluate_plan(sim: SimBackend, level: str, task: str, privileged: bool, seed: int = 9000,
+                  max_chunks: int | None = None) -> dict[str, Any]:
+    """Greedy scripted plan of ``level`` for ``task`` from fresh resets (all ``sim.num_envs`` envs)."""
+    B = sim.num_envs
+    seeds = [seed + k for k in range(B)]
+    sim.reset(seeds)
+    per = None if privileged else _perception(sim, seeds)
+    res = run_task(sim, level, task, range(B), privileged=privileged, perception=per,
+                   max_chunks=max_chunks or MAX_CHUNKS[level])
+    return {"plan_len": len(plan_for(level, task)), "privileged": privileged, **_summ(res, B)}
+
+
+# (prefix chunks (privileged mid teacher; optional max_steps), disturbance, settle steps) per task x kind.
+# slip: mug/block dropped partway through the carry; push: object slid 6 cm while the open hand hovers
+# above it (stack: the BASE block slides while block_0 is held); tip: the mug is knocked over at the start.
+RecoveryCase = tuple[list[tuple[str, dict[str, Any], int | None]], Disturbance, int]
+RECOVERY_CASES: dict[str, dict[str, RecoveryCase]] = {
+    "put_mug_in_bin": {
+        "slip": ([("grasp", {"obj": MUG}, None), ("lift", {"obj": MUG}, None),
+                  ("carry_above", {"obj": MUG, "dest": BIN}, 15)], Disturbance("slip", MUG), 30),
+        "push": ([("reach_above", {"obj": MUG}, None)], Disturbance("push", MUG, 1.0), 10),
+        "tip": ([], Disturbance("tip", MUG), 10),
+    },
+    "stack_blocks": {
+        "slip": ([("grasp", {"obj": B0}, None), ("lift", {"obj": B0}, None),
+                  ("carry_above", {"obj": B0, "dest": B1}, 15)], Disturbance("slip", B0), 30),
+        "push": ([("grasp", {"obj": B0}, None), ("lift", {"obj": B0}, None)], Disturbance("push", B1, 1.0), 10),
+    },
+}
+
+
+def evaluate_recovery(sim: SimBackend, level: str, task: str, kind: str, privileged: bool, seed: int = 9500,
+                      teacher: SkillLibrary | None = None) -> dict[str, Any]:
+    """Disturb mid-task (``RECOVERY_CASES``), run ``recovery_for(level, task, kind)`` once, then the
+    level's greedy plan until the task success predicate holds."""
+    B = sim.num_envs
+    ids = list(range(B))
+    seeds = [seed + k for k in ids]
+    teacher = teacher or default_library(True)
+    prefix, dist, settle = RECOVERY_CASES[task][kind]
+    sim.reset(seeds)
+    for name, p, T in prefix:
+        run_skill(sim, teacher.make(name), ids, p, max_steps=T)
+    sim.disturb(dist, ids)
+    idle = np.zeros((B, 7))
+    for _ in range(settle):
+        idle[:, 6] = np.clip(2 * sim.state().gripper_width / 0.08 - 1.002, -1, 1)
+        sim.step(idle)
+    st, scene = sim.state(), sim.scene_info()
+    tgt = dist.target
+    pre = {"holding": float(_check(f"holding({tgt})", st, scene).mean()),
+           "tipped": float(_check(f"tipped({tgt})", st, scene).mean())}
+    lib = library_for(level, privileged)
+    rec = recovery_for(level, task, kind)
+    per = None if privileged else _perception(sim, seeds)
+    res = execute_plan(sim, lib, plan_for(level, task), ids, task_success(sim, task), perception=per,
+                       max_chunks=MAX_CHUNKS[level], first=rec)
+    return {"task": task, "kind": kind, "privileged": privileged, "recovery": [s for s, _ in rec],
+            "after_disturb": pre, **_summ(res, B)}
+
+
 # ------------------------------------------------------------------ stats
 def level_stats(level: str, sim: SimBackend | None = None, num_envs: int = 12, seed: int = 9000,
                 noisy: bool = True, delta: bool = True, delta_cases: int | None = None,
-                tasks: Sequence[str] = ("put_mug_in_bin", "stack_blocks")) -> dict[str, Any]:
-    """Descriptive stats of a level's library on the counter scene (MockSim numbers: mock-only)."""
+                tasks: Sequence[str] = ("put_mug_in_bin", "stack_blocks"), noisy_plans: bool | None = None,
+                log: Callable[[str], Any] | None = None) -> dict[str, Any]:
+    """Descriptive stats of a level's library on the counter scene. ``backend`` says where they were
+    measured (MockSim numbers are mock-only, DECISIONS #3)."""
     from cove.envs.mock import MockSim
     from cove.planner.candidates import enumerate_candidates, vocab_from_scene
     from cove.skills.admit import AdmissionConfig, effect_vectors, groundings, paired_energy_distance
 
     sim = sim or MockSim(num_envs, seeds=range(num_envs))
+    log = log or (lambda m: None)
     scene = sim.scene_info()
     lib_p, lib_n = library_for(level, True), library_for(level, False)
     teacher = _teacher()
@@ -325,18 +425,22 @@ def level_stats(level: str, sim: SimBackend | None = None, num_envs: int = 12, s
     cs_trained = enumerate_candidates(cards, vocab_from_scene(scene), max_candidates=100000, include_held_out=False)
     per_skill: dict[str, dict[str, Any]] = {}
     durations: list[int] = []
-    effects: dict[str, tuple] = {}
     for ci, case in enumerate(LEVEL_CASES[level]):
         row: dict[str, Any] = {}
         for tag, lib in (("priv", lib_p), ("noisy", lib_n)) if noisy else (("priv", lib_p),):
             out = evaluate_case(sim, case, lib, teacher, seed0=seed)
+            r: SkillRunResult = out["result"]
             row[tag] = out["success"]
+            row[f"{tag}_reasons"] = {x: int(sum(1 for y in r.terminated_reason if y == x))
+                                     for x in set(r.terminated_reason)}
+            row[f"{tag}_steps"] = out["steps"]
             if tag == "priv":
-                r: SkillRunResult = out["result"]
                 durations += [int(s) for s in r.steps]
                 row["steps_mean"] = float(np.mean(r.steps))
                 row["pre"] = out["precondition_rate"]
         per_skill.setdefault(case.skill, {"cases": []})["cases"].append({"case": case.name, **row})
+        log(f"  [{level}] {case.name:52s} priv {row['priv']:.2f}  noisy {row.get('noisy', float('nan')):.2f}  "
+            f"pre {row['pre']:.2f}  steps {row['steps_mean']:.0f}  {row.get('noisy_reasons', row['priv_reasons'])}")
     for k, v in per_skill.items():
         cs_ = v["cases"]
         for tag in ("priv", "noisy"):
@@ -346,22 +450,23 @@ def level_stats(level: str, sim: SimBackend | None = None, num_envs: int = 12, s
         v["max_steps"] = lib_p.card(k).max_steps
     d = np.asarray(durations, float)
     out: dict[str, Any] = {
-        "level": level, "n_skills": len(cards), "n_held_out": sum(c.held_out for c in cards),
+        "level": level, "backend": _backend(sim), "num_envs": sim.num_envs, "seed": seed,
+        "n_skills": len(cards), "n_held_out": sum(c.held_out for c in cards),
         "n_candidates": len(cs.candidates), "n_candidates_trainable": len(cs_trained.candidates),
         "dur_steps": {"mean": float(d.mean()), "p10": float(np.percentile(d, 10)), "p90": float(np.percentile(d, 90))},
         "dur_ticks": {"mean": float(d.mean() / ARBITER_EVERY), "p10": float(np.percentile(d, 10) / ARBITER_EVERY),
                       "p90": float(np.percentile(d, 90) / ARBITER_EVERY)},
         "max_steps": {c.name: c.max_steps for c in cards},
+        "max_chunks": MAX_CHUNKS[level],
         "per_skill": per_skill,
     }
-    # plan lengths
     plans = {}
     for t in tasks:
-        sim.reset(list(range(seed, seed + sim.num_envs)))
-        res = execute_plan(sim, lib_p, plan_for(level, t), range(sim.num_envs), sim.cfg.task(t).success,
-                           max_chunks=MAX_CHUNKS[level])
-        plans[t] = {"plan_len": len(plan_for(level, t)), "success": float(res["success"].mean()),
-                    "chunks_mean": float(res["n_chunks"].mean()), "steps_per_env": res["steps"] / sim.num_envs}
+        plans[t] = evaluate_plan(sim, level, t, True, seed)
+        if noisy if noisy_plans is None else noisy_plans:
+            plans[t]["noisy"] = evaluate_plan(sim, level, t, False, seed)
+        log(f"  [{level}] plan {t}: priv {plans[t]['success']:.2f} noisy "
+            f"{plans[t].get('noisy', {}).get('success', float('nan')):.2f}")
     out["plans"] = plans
     if delta:
         cfg = AdmissionConfig()
@@ -369,8 +474,8 @@ def level_stats(level: str, sim: SimBackend | None = None, num_envs: int = 12, s
         cases = cases[:delta_cases] if delta_cases else cases
         names = sorted({c.name for c in cards} - {ESCALATE_SKILL})
         dmin: dict[tuple[str, str], float] = {}
+        from cove.skills.evaluate import prepare
         for case in cases:
-            from cove.skills.evaluate import prepare
             ids = list(range(sim.num_envs))
             prepare(sim, case, teacher, ids, [seed + 50 + k for k in ids])
             snaps = [sim.snapshot(e) for e in ids]
@@ -380,8 +485,7 @@ def level_stats(level: str, sim: SimBackend | None = None, num_envs: int = 12, s
                 gs = [case.params] if name == case.skill else groundings(card, case.params, scene, 2)
                 best = []
                 for g in gs:
-                    for e, sn in enumerate(snaps):
-                        sim.restore(sn, [e])
+                    _restore_all(sim, snaps, ids)
                     st0 = sim.state()
                     try:
                         run_skill(sim, lib_p.make(name), ids, g)
@@ -397,15 +501,19 @@ def level_stats(level: str, sim: SimBackend | None = None, num_envs: int = 12, s
                 dd = min(paired_energy_distance(mine, sidx, e2, sidx) for e2 in eff[name])
                 key = tuple(sorted((case.skill, name)))
                 dmin[key] = min(dmin.get(key, np.inf), dd)
+            log(f"  [{level}] delta case {case.name} done")
         below = [k for k, v in dmin.items() if v < cfg.delta]
         out["distinguishability"] = {"delta": cfg.delta, "pairs": len(dmin), "below_delta": len(below),
                                      "frac_below": len(below) / max(len(dmin), 1),
+                                     "below": sorted(((round(dmin[k], 3), *k) for k in below)),
                                      "closest": sorted(((round(v, 3), *k) for k, v in dmin.items()))[:8]}
     return out
 
 
 def format_stats(s: dict[str, Any]) -> str:
-    lines = [f"== level {s['level']} (MockSim, mock-only numbers) ==",
+    be = s.get("backend", "mock")
+    tag = "MockSim, mock-only numbers" if be == "mock" else f"measured on {be}, n={s.get('num_envs')} envs"
+    lines = [f"== level {s['level']} ({tag}) ==",
              f"skills {s['n_skills']} (held out {s['n_held_out']}), grounded candidates {s['n_candidates']} "
              f"(trainable {s['n_candidates_trainable']})",
              "chunk steps mean/p10/p90 {mean:.0f}/{p10:.0f}/{p90:.0f}".format(**s["dur_steps"]) +
@@ -414,8 +522,12 @@ def format_stats(s: dict[str, Any]) -> str:
         lines.append(f"  {k:18s} priv {v['priv']:.2f}  noisy {v.get('noisy', float('nan')):.2f}  "
                      f"steps {v['steps_mean']:6.1f} / max {v['max_steps']}")
     for t, p in s["plans"].items():
-        lines.append(f"  plan {t:16s} len {p['plan_len']}  success {p['success']:.2f}  chunks {p['chunks_mean']:.1f}"
-                     f"  steps/env {p['steps_per_env']:.0f}")
+        nz = p.get("noisy", {}).get("success", float("nan"))
+        lines.append(f"  plan {t:16s} len {p['plan_len']}  success priv {p['success']:.2f} noisy {nz:.2f}  "
+                     f"chunks {p['chunks_mean']:.1f}  steps/env {p['steps_per_env']:.0f}")
+    for r in s.get("recovery", []):
+        lines.append(f"  recovery {r['task']:15s} {r['kind']:5s} {'priv' if r['privileged'] else 'noisy':5s} "
+                     f"{r['success']:.2f}  via {r['recovery']}  after-disturb {r['after_disturb']}")
     if "distinguishability" in s:
         d = s["distinguishability"]
         lines.append(f"  pairs below delta={d['delta']}: {d['below_delta']}/{d['pairs']} ({d['frac_below']:.2f}); "
@@ -423,22 +535,72 @@ def format_stats(s: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _make_sim(backend: str, num_envs: int):
+    if backend == "mock":
+        from cove.envs.mock import MockSim
+
+        return MockSim(num_envs, seeds=range(num_envs))
+    from cove.envs.isaac import IsaacSim, IsaacSimCfg  # REMOTE 5090 ONLY
+    from cove.envs.scenes import get_scene
+
+    return IsaacSim(get_scene("counter"), num_envs=num_envs, cfg=IsaacSimCfg(cameras=False))
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--stats", action="store_true")
     ap.add_argument("--levels", default=",".join(LEVELS))
     ap.add_argument("--num_envs", type=int, default=12)
+    ap.add_argument("--seed", type=int, default=9000)
+    ap.add_argument("--backend", choices=("mock", "isaac"), default="mock", help="isaac: REMOTE 5090 only")
     ap.add_argument("--no_delta", action="store_true")
+    ap.add_argument("--recovery", action="store_true", help="also run RECOVERY_CASES (priv + noisy)")
+    ap.add_argument("--only_recovery", action="store_true")
     ap.add_argument("--json", default=None)
     a = ap.parse_args(argv)
     allst = []
-    for lv in a.levels.split(","):
-        s = level_stats(lv, num_envs=a.num_envs, delta=not a.no_delta)
-        allst.append(s)
-        print(format_stats(s), flush=True)
-    if a.json:
-        with open(a.json, "w") as f:
-            json.dump(allst, f, indent=1, default=float)
+    sim = _make_sim(a.backend, a.num_envs) if a.backend == "isaac" else None
+    pr = lambda m: print(m, flush=True)  # noqa: E731
+
+    def dump():
+        if a.json:
+            from pathlib import Path
+
+            Path(a.json).parent.mkdir(parents=True, exist_ok=True)
+            Path(a.json).write_text(json.dumps(allst, indent=1, default=float))
+
+    try:
+        for lv in a.levels.split(","):
+            s_ = sim or _make_sim(a.backend, a.num_envs)
+            if a.only_recovery:
+                s = {"level": lv, "backend": _backend(s_), "num_envs": s_.num_envs}
+            else:
+                s = level_stats(lv, s_, seed=a.seed, delta=not a.no_delta, log=pr)
+            allst.append(s)
+            if a.recovery or a.only_recovery:
+                s["recovery"] = []
+                for task, kinds in RECOVERY_CASES.items():
+                    for kind in kinds:
+                        for priv in (True, False):
+                            r = evaluate_recovery(s_, lv, task, kind, priv, seed=a.seed + 500)
+                            s["recovery"].append(r)
+                            pr(f"  [{lv}] recovery {task} {kind} {'priv' if priv else 'noisy'} {r['success']:.2f} "
+                               f"after {r['after_disturb']} chunks {r['chunks_mean']:.1f} {r['chunk_hist']}")
+                            dump()
+            if not a.only_recovery:
+                pr(format_stats(s))
+            dump()
+    except BaseException:  # noqa: BLE001 - print before the hard exit below
+        import traceback
+
+        traceback.print_exc()
+        raise
+    finally:
+        dump()
+        if a.backend == "isaac":
+            from cove.envs.isaac import hard_exit
+
+            hard_exit(0)  # Kit hangs on graceful shutdown
 
 
 if __name__ == "__main__":

@@ -12,6 +12,36 @@ from cove.data.config import DataConfig, load_config, smoke
 from cove.skills.library import SkillLibrary
 
 
+def isaac_launched() -> bool:
+    """True if this process started the Kit app (cove.envs.isaac imported and launched)."""
+    mod = sys.modules.get("cove.envs.isaac")
+    return bool(mod is not None and getattr(mod, "_APP_LAUNCHER", None) is not None)
+
+
+def run_entry(main_fn: Any, *args: Any) -> None:
+    """Run a CLI ``main`` and end the process. If an Isaac sim was built in this process, ALWAYS end
+    through ``cove.envs.isaac.hard_exit`` (Kit's shutdown hangs on the box, DECISIONS #20), also on an
+    exception (traceback printed and stdio flushed first). Exit code: main's int return, 0, or 1 on error."""
+    import traceback
+
+    code = 0
+    try:
+        r = main_fn(*args)
+        code = r if isinstance(r, int) and not isinstance(r, bool) else 0
+    except SystemExit as e:  # argparse / explicit sys.exit
+        code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+    except BaseException:  # noqa: BLE001
+        traceback.print_exc()
+        code = 1
+    if isaac_launched():
+        from cove.envs.isaac import hard_exit
+
+        hard_exit(code)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    sys.exit(code)
+
+
 def base_parser(desc: str, sim: bool = True) -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=desc)
     ap.add_argument("--root", required=True, help="dataset root directory")

@@ -1,4 +1,4 @@
-#+TITLE: COVE-Arbiter-4B: Build Spec and Agent Prompt (Outline)
+#+TITLE: COVE-Arbiter-4B: Agents Guide (Build Spec and Agent Prompt)
 #+DATE: 2026-11-26
 #+STARTUP: overview
 
@@ -32,6 +32,17 @@
    - API spend reaches the budget in =configs/=
    - One blocker takes >2 hours
    - 3-day deadline slipping → cut scope by priority order, don't extend
+** When results don't show up
+   - Assume there is a change that lets the architecture persist; look for it before concluding it doesn't work
+   - Example: fine-tuned Arbiter doesn't beat greedy → suspect inputs and settings first
+     (number of images, quality/resolution, state estimates, option-set size, labels, prompt format, LoRA hyperparameters)
+   - A failed gate → tuning sweep on the *validation* split; the held-out test number is taken once
+   - Every variant tried is reported (=RESULTS.md=, =DECISIONS.md=); "stop and ask" applies after the sweep
+** Agents and machines
+   - Boss: Fable 5.2 medium. Workers: Opus 5.5 medium
+   - Isaac Lab and the decision model only ever on the remote 5090, never the local machine
+   - GPU rented and managed through the vast.ai CLI (agent may do this autonomously)
+   - Watch usage; above 90% slow down and wait for the reset
 
 * Sensing
   - Stereo head cameras, ~6.5 cm baseline, ~90° HFOV, 8 Hz, 0.2–0.4 MP
@@ -77,6 +88,22 @@
 ** Fallbacks: H2O-Lightning-4B, d3-flash
 
 * Layer 3: micro-policies
+** Granularity: skills are *contact-state changes*
+   - A skill changes the relationship between gripper, object and environment
+     (free → touching, touching → grasped, on the counter → lifted, outside → inside)
+   - Defined by a checkable postcondition; parameters are object-relative
+   - Duration: 3 ≲ T_k / T_A ≲ 15, i.e. about 0.4–2 s (Arbiter sees each skill a few times; a skill fits one planner window)
+   - Not task-level ("open a drawer": too long, all-or-nothing recovery, Arbiter has nothing to decide, no reuse)
+   - Not raw movements ("+2 cm in x": Arbiter becomes a slow controller, options look alike, no competence signal, no useful card);
+     raw movements live *inside* a skill as the policy's 50 Hz actions
+   - Seed vocabulary (~12 families): approach, grasp, release, lift, move_held, place_on / place_in,
+     pull_along / push_along, rotate, push, regrasp, upright, retreat / re_observe
+   - Planner/author rule: propose new skills only as contact-state changes with a checkable postcondition, ~0.4–2 s
+   - Co-evolution may add, split or merge: too fine to tell apart → merge; fails mid-skill → split at the contact change
+** Abstraction levels are an experiment, not an assumption
+   - Three libraries: coarse (task-level, 3–6 s), mid (contact-state changes), fine (short primitives down to nudges)
+   - See experiment 8
+** Training and robustness
   - PPO, no cameras
   - Wide start-state + dynamics randomization
   - Robust to noisy state: noise, drifting bias, latency, dropped readings, pose outliers
@@ -103,7 +130,29 @@
    6. Train Arbiter
    7. Evaluate and decompose (vocabulary / selection / execution)
 ** Stability: grow library early, freeze later; held-out skills
-** Author model: Sonnet 5.5; track hit rate; optional cheap-VLM comparison
+** How the skill library gets built (detail: =docs/SKILL_LIBRARY_BUILD.md=)
+*** Rule 1: language models write specs; RL turns specs into policies
+    - =SkillSpec=: name, params, init_sampler, success, reward, terminate, card, duration_s
+    - One fixed training recipe for every spec: goal-conditioned PPO with state noise and dynamics
+      randomization, then teacher → student distillation. Language models never touch the trainer
+*** Rule 2: the author and the verifier are different models
+    - Author: *Muse Ember* (=meta/muse-ember= via OpenRouter) writes reward, init_sampler, terminate, card
+    - Verifier: *Sonnet 5.5* (the smarter model) writes =success= from the description alone, never seeing the reward
+    - No OpenRouter key → Sonnet authors and a separate fresh Sonnet context verifies (flagged)
+    - Ember's output never skips verification; spot-check predicates against hand-labeled rollouts
+*** Rule 3: stages
+    1. Seed: ~8–12 hand-written contact-state families
+    2. Make each skill train
+    3. Admit: success under randomization, margin δ over neighbours, seam condition with likely predecessors
+    4. Grow: diagnose, propose specs or split/merge edits, repeat
+*** Reward populations: fallback only
+    - Only for a skill that won't train on the first try; small (4–8 variants); winner chosen by the verifier's success check
+    - No full Eureka loop per skill (GPU budget)
+*** Kept on Sonnet or the boss
+    - Split/merge decisions, diagnosing skills that won't train, anything that defines project success
+*** Saved for next time
+    - Ember failure triage from video, card paraphrases, Ember as planner ablation, Ember scene/disturbance variations
+** Track author hit rate (admitted / proposed)
 
 * Baselines, experiments and gates
 ** Baselines
@@ -157,6 +206,8 @@
    - Smoke tests before long jobs
    - No idle GPU
    - Log GPU hours, API tokens and dollars
+   - OpenRouter spend: hard cap $10 total
+   - Keys only from environment variables (=ANTHROPIC_API_KEY=, =OPENROUTER_API_KEY=), never written into the repo
    - Profile rendering early
 ** Logging and reproducibility
 ** Deliverables

@@ -25,6 +25,14 @@ def make_sim(backend: str, num_envs: int, scene: str = "counter", render_hw: tup
         from cove.envs.isaac import IsaacSim
         from cove.envs.scenes import get_scene
 
+        if render_hw and "camera" not in kw and kw.get("cameras", True):
+            # Render at the resolution actually consumed (Arbiter: 256x256), not the 640x480 default.
+            import dataclasses as _dc
+
+            from cove.envs.isaac_scene import spec_from_config
+
+            cam = spec_from_config(get_scene(scene)).camera
+            kw["camera"] = _dc.replace(cam, width=int(render_hw[1]), height=int(render_hw[0]))
         sim = IsaacSim(scene=get_scene(scene), num_envs=num_envs, **kw)
         if seeds is not None:
             sim.reset(seeds)
