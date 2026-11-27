@@ -1,0 +1,347 @@
+"""Resumable PPO teacher -> DAgger student training for micro-policies.
+
+    python -m cove.skills.rl.train --skills grasp --backend isaac --num_envs 2048 --out runs/rl/grasp
+    python -m cove.skills.rl.train --skills reach_above,grasp,lift,... --out runs/rl/gc   # goal-conditioned
+    python -m cove.skills.rl.train --skills grasp --backend mock --smoke                  # plumbing only
+    python -m cove.skills.rl.train --spec runs/x/specs/pull_along.json --out runs/rl/pull_along  # authored spec
+
+The recipe is fixed (PPO teacher with perception noise + the backend's dynamics randomization, then DAgger
+teacher -> student); everything skill-specific comes from ``cove.skills.spec.SkillSpec`` (the library's seed
+specs for ``--skills``, or JSON files for ``--spec``): success, reward terms, terminate, init sampler.
+At the end the student is evaluated (no exploration noise) on a FRESH start bank (other seeds) with noisy
+perception: ``eval.success`` per skill is measured with the spec's success predicate (``<out>/eval.json``).
+
+- Checkpoints ``<out>/ckpt_latest.pt`` every ``gpu.checkpoint_minutes`` (configs/budget.yaml),
+  at stage ends and on SIGTERM/SIGINT; ``--resume`` (default on) continues from it.
+- GPU-hour ledger: appends JSON lines to ``gpu.ledger_path`` (delta hours per checkpoint).
+  Refuses to run past ``gpu.max_hours_per_run`` (README: stop and ask above ~12 GPU-hours).
+- ``<out>/log.jsonl``: per-iteration stats incl. the time breakdown (sim_step / sim_state /
+  obs / reward / reset / learn) to decide whether the numpy SimBackend round trip needs the
+  torch fast path.
+- Final artefacts: ``<out>/policy.pt`` (format cove-rl-v1: teacher + student + spec + cards),
+  loadable with ``cove.skills.rl.skill.RLSkill``.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import signal
+import socket
+import time
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+import yaml
+
+from cove.skills.defaults import default_library
+from cove.skills.rl.bank import RL_CASES, StartBank, bank_for_specs, build_bank
+from cove.skills.rl.distill import DAgger, DAggerConfig, StudentPolicy
+from cove.skills.rl.env import SkillRLEnv
+from cove.skills.rl.features import ObsSpec
+from cove.skills.rl.ppo import PPO, ActorCritic, PPOConfig
+from cove.skills.rl.skill import CKPT_FORMAT
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def load_yaml(p: Path) -> dict:
+    return yaml.safe_load(open(p)) if p.exists() else {}
+
+
+class GpuLedger:
+    def __init__(self, path: Path, job: str, gpus: float, smoke: bool):
+        self.path, self.job, self.gpus, self.smoke = path, job, gpus, smoke
+        self.last = time.time()
+
+    def tick(self, event: str, **kw: Any) -> float:
+        now = time.time()
+        dh = (now - self.last) / 3600 * self.gpus
+        self.last = now
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.path, "a") as f:
+            f.write(json.dumps({"ts": now, "job": self.job, "event": event, "gpu_hours": dh, "smoke": self.smoke,
+                                "host": socket.gethostname(), **kw}) + "\n")
+        return dh
+
+
+def make_sim(backend: str, num_envs: int, device: str, seed: int):
+    if backend == "mock":
+        from cove.envs.mock import MockSim, RenderConfig
+        return MockSim(num_envs, render_cfg=RenderConfig(32, 32, randomize=False), seeds=range(seed, seed + num_envs))
+    from cove.envs.isaac import IsaacSim, IsaacSimCfg  # remote only (lazy)
+    from cove.envs.scenes import get_scene
+    cfg = IsaacSimCfg(device=device, randomize_render=False, enhanced_determinism=False)
+    return IsaacSim(get_scene("counter"), num_envs=num_envs, cfg=cfg, cameras=False)  # RL never renders
+
+
+def parse(argv=None) -> argparse.Namespace:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--skills", default=None, help="comma list; >1 => goal-conditioned policy")
+    ap.add_argument("--spec", default=None, help="comma list of SkillSpec JSON files (instead of / in addition "
+                    "to --skills; predecessor skills must be in the level's teacher library)")
+    ap.add_argument("--eval_episodes", type=int, default=None, help="student evaluation episodes (0 = skip)")
+    ap.add_argument("--stage", choices=["teacher", "student", "both"], default="both")
+    ap.add_argument("--level", choices=["coarse", "mid", "fine"], default="mid",
+                    help="skill abstraction level (cove.skills.levels)")
+    ap.add_argument("--backend", choices=["mock", "isaac"], default="isaac")
+    ap.add_argument("--num_envs", type=int, default=None)
+    ap.add_argument("--teacher_iters", type=int, default=None)
+    ap.add_argument("--student_iters", type=int, default=None)
+    ap.add_argument("--rollout_steps", type=int, default=None)
+    ap.add_argument("--out", default=None)
+    ap.add_argument("--no_resume", action="store_true")
+    ap.add_argument("--smoke", action="store_true", help="tiny run that exercises every code path")
+    ap.add_argument("--device", default="cuda:0" if torch.cuda.is_available() else "cpu")
+    ap.add_argument("--bank_per_case", type=int, default=None)
+    ap.add_argument("--bank_path", default=None)
+    ap.add_argument("--history", type=int, default=None)
+    ap.add_argument("--gru", action="store_true")
+    ap.add_argument("--hidden", default=None, help="e.g. 256,256,128")
+    ap.add_argument("--max_restores_per_step", type=int, default=None)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--gpus", type=float, default=1.0)
+    ap.add_argument("--max_hours", type=float, default=None, help="override budget.yaml max_hours_per_run")
+    ap.add_argument("--checkpoint_minutes", type=float, default=None)
+    ap.add_argument("--config", default=str(ROOT / "configs" / "skills.yaml"))
+    ap.add_argument("--budget", default=str(ROOT / "configs" / "budget.yaml"))
+    return ap.parse_args(argv)
+
+
+def main(argv=None) -> dict[str, Any]:
+    a = parse(argv)
+    conf = load_yaml(Path(a.config)).get("rl", {})
+    budget = load_yaml(Path(a.budget)).get("gpu", {})
+    from cove.skills.spec import SkillSpec, seed_spec
+
+    file_specs = [SkillSpec.load(x.strip()) for x in (a.spec or "").split(",") if x.strip()]
+    skills = tuple(s.strip() for s in (a.skills or "").split(",") if s.strip())
+    skills = tuple(dict.fromkeys(skills + tuple(s.name for s in file_specs)))
+    if not skills:
+        raise SystemExit("give --skills and/or --spec")
+    smoke = a.smoke
+    N = a.num_envs or (8 if smoke else conf.get("num_envs", 2048))
+    t_iters = a.teacher_iters if a.teacher_iters is not None else (2 if smoke else conf.get("teacher_iterations", 1500))
+    s_iters = a.student_iters if a.student_iters is not None else (2 if smoke else conf.get("student_iterations", 400))
+    T = a.rollout_steps or (8 if smoke else conf.get("rollout_steps", 32))
+    H = a.history or conf.get("history", 8)
+    gru = a.gru or bool(conf.get("gru", False))
+    hidden = [int(x) for x in a.hidden.split(",")] if a.hidden else ([32, 32] if smoke else conf.get("hidden", [256, 256, 128]))
+    per_case = a.bank_per_case or (4 if smoke else conf.get("start_bank", {}).get("size", 512))
+    ck_min = a.checkpoint_minutes or budget.get("checkpoint_minutes", 30)
+    max_h = a.max_hours if a.max_hours is not None else budget.get("max_hours_per_run", 12)
+    name = ("" if a.level == "mid" else f"{a.level}_") + ("+".join(skills) if len(skills) <= 3 else f"gc{len(skills)}")
+    out = Path(a.out or ROOT / "runs" / "rl" / (name + ("_smoke" if smoke else "")))
+    out.mkdir(parents=True, exist_ok=True)
+    dev = a.device
+    torch.manual_seed(a.seed)
+    lp = Path(budget.get("ledger_path", "runs/gpu_ledger.jsonl"))
+    if not lp.is_absolute():  # remote: runs/ lives at $COVE_RUNS (persistent volume)
+        lp = Path(os.environ["COVE_RUNS"]) / lp.relative_to("runs") if os.environ.get("COVE_RUNS") and \
+            lp.parts[0] == "runs" else ROOT / lp
+    ledger = GpuLedger(lp, f"rl:{name}", a.gpus if dev != "cpu" else 0.0, smoke)
+
+    sim = make_sim(a.backend, N, dev, a.seed)
+    if a.level == "mid":
+        teacher_lib = default_library(True)
+        case_table = RL_CASES
+    else:
+        from cove.skills.levels import LEVEL_CASES, prefix_library
+        teacher_lib = prefix_library(a.level)
+        case_table = {}
+        for c in LEVEL_CASES[a.level]:
+            case_table.setdefault(c.skill, []).append(c)
+    cards = {c.name: c for c in teacher_lib.cards()}
+    specs: dict[str, Any] = {s.name: s for s in file_specs}
+    for s in skills:
+        if s not in specs:
+            if s not in cards:
+                raise SystemExit(f"skill {s!r} is not in the {a.level} library and no --spec was given")
+            specs[s] = teacher_lib.spec(s) or seed_spec(cards[s], a.level, case_table.get(s, []))
+    missing = [s for s in skills if not specs[s].init_sampler.cases or
+               (s not in case_table and s not in {x.name for x in file_specs})]
+    if missing:
+        raise SystemExit(f"no RL start cases for {missing} at level {a.level}")
+    cards.update({s: specs[s].to_card() for s in skills})
+    bank_path = Path(a.bank_path) if a.bank_path else out / "start_bank.pkl"
+    t0 = time.time()
+    dprob = conf.get("start_bank", {}).get("from_disturbed", 0.3)
+
+    def make_bank(seed0: int, n: int) -> StartBank:
+        legacy = all(specs[s].init_sampler.interrupt_prob == 0.3 and specs[s].init_sampler.disturb_prob == 0.3
+                     and all(c.weight == 1.0 for c in specs[s].init_sampler.cases) for s in skills)
+        if legacy:  # seed specs: one bank over all cases, as before
+            cases = [c for s in skills for c in specs[s].init_sampler.start_cases(s)]
+            return build_bank(sim, teacher_lib, cases, n, seed0=seed0, disturb_prob=dprob,
+                              preconditions={s: specs[s].precondition for s in skills})
+        return bank_for_specs(sim, teacher_lib, [specs[s] for s in skills], n, seed0=seed0)
+
+    if bank_path.exists():
+        bank = StartBank.load(bank_path)
+    else:
+        bank = make_bank(10_000 + a.seed, per_case)
+        bank.save(bank_path)
+    bank_s = time.time() - t0
+    spec = ObsSpec.from_scene(sim.scene_info(), skills)
+    env = SkillRLEnv(sim, cards, bank, spec, device=dev, history=H, seed=a.seed,
+                     max_restores_per_step=a.max_restores_per_step, specs={s: specs[s] for s in skills})
+    pcfg = PPOConfig(rollout_steps=T, hidden=hidden)
+    ac = ActorCritic(spec.dim, spec.dim, hidden)
+    ppo = PPO(ac, pcfg, dev)
+    student = StudentPolicy(spec.dim, H, hidden, gru=gru)
+    dcfg = DAggerConfig(rollout_steps=T, beta_decay_iters=max(s_iters // 2, 1))
+    dag = None
+
+    ck_path = out / "ckpt_latest.pt"
+    state = {"teacher_it": 0, "student_it": 0, "elapsed_s": 0.0}
+    if ck_path.exists() and not a.no_resume:
+        ck = torch.load(ck_path, map_location=dev, weights_only=False)
+        ppo.load_state_dict(ck["ppo_state"])
+        state.update(ck["progress"])
+        if "dagger_state" in ck:
+            dag = DAgger(ac, student, dcfg, dev)
+            dag.load_state_dict(ck["dagger_state"])
+        print(f"resumed from {ck_path}: {state}")
+
+    def payload(final: bool = False) -> dict[str, Any]:
+        d = {"format": CKPT_FORMAT, "spec": spec.to_dict(), "cards": {s: asdict(cards[s]) for s in skills},
+             "skill_specs": {s: specs[s].to_dict() for s in skills},
+             "teacher": ac.state_dict(), "teacher_dims": ac.dims, "ppo_cfg": pcfg.to_dict(), "ppo_state": ppo.state_dict(),
+             "progress": dict(state), "backend": a.backend, "smoke": smoke, "version": 1}
+        if dag is not None:
+            d.update({"student": student.state_dict(), "student_dims": student.dims, "dagger_cfg": dcfg.to_dict(),
+                      "dagger_state": dag.state_dict()})
+        return d
+
+    run_start, last_ck = time.time(), time.time()
+    stop = {"flag": False}
+
+    def save(event: str) -> None:
+        state["elapsed_s"] += time.time() - save.t
+        save.t = time.time()
+        torch.save(payload(), ck_path.with_suffix(".tmp"))
+        os.replace(ck_path.with_suffix(".tmp"), ck_path)
+        ledger.tick(event, skills=list(skills), stage_progress=dict(state), backend=a.backend, num_envs=N)
+    save.t = time.time()
+
+    def on_signal(sig, frame):  # preemption: checkpoint and exit cleanly
+        stop["flag"] = True
+    signal.signal(signal.SIGTERM, on_signal)
+    if hasattr(signal, "SIGUSR1"):
+        signal.signal(signal.SIGUSR1, on_signal)
+
+    logf = open(out / "log.jsonl", "a")
+
+    def log(rec: dict) -> None:
+        rec.update(env.pop_stats())
+        logf.write(json.dumps(rec) + "\n")
+        logf.flush()
+        if smoke or rec.get("it", 0) % 10 == 0:
+            keys = [k for k in rec if k.startswith(("success/", "reward", "loss", "beta", "time/"))]
+            print(json.dumps({k: rec[k] for k in ["stage", "it"] + keys}, default=float))
+
+    def over_budget() -> bool:
+        hours = (state["elapsed_s"] + time.time() - save.t) / 3600 * (a.gpus if dev != "cpu" else 0.0)
+        return hours > max_h
+
+    def maybe_ck() -> None:
+        nonlocal last_ck
+        if time.time() - last_ck > ck_min * 60:
+            save("checkpoint")
+            last_ck = time.time()
+
+    obs = env.get_observations()
+    status = "done"
+    try:
+        if a.stage in ("teacher", "both"):
+            while state["teacher_it"] < t_iters and not stop["flag"]:
+                if over_budget():
+                    status = "stopped_budget"
+                    break
+                obs, buf = ppo.collect(env, obs, "teacher")
+                tl = time.perf_counter()
+                st = ppo.update(buf)
+                env.timing["learn"] += time.perf_counter() - tl
+                state["teacher_it"] += 1
+                log({"stage": "teacher", "it": state["teacher_it"], **st})
+                maybe_ck()
+        if a.stage in ("student", "both") and not stop["flag"] and status == "done":
+            ac.obs_norm.frozen = True
+            if dag is None:
+                dag = DAgger(ac, student, dcfg, dev)
+            while state["student_it"] < s_iters and not stop["flag"]:
+                if over_budget():
+                    status = "stopped_budget"
+                    break
+                obs, _ = dag.collect(env, obs)
+                tl = time.perf_counter()
+                st = dag.update()
+                env.timing["learn"] += time.perf_counter() - tl
+                state["student_it"] = dag.it
+                log({"stage": "student", "it": state["student_it"], **st})
+                maybe_ck()
+    finally:
+        if stop["flag"]:
+            status = "preempted"
+        save("end" if status == "done" else status)
+        logf.close()
+    ev: dict[str, Any] = {}
+    if status == "done":
+        torch.save(payload(final=True), out / "policy.pt")
+        n_ev = a.eval_episodes if a.eval_episodes is not None else (8 if smoke else conf.get("eval_episodes", 512))
+        if n_ev > 0 and dag is not None:
+            t_ev = time.time()
+            ev_bank = make_bank(20_000 + a.seed, max(2, per_case // 4))
+            if ev_bank.nonempty().any():
+                ev_env = SkillRLEnv(sim, cards, ev_bank, spec, device=dev, history=H, seed=a.seed + 1,
+                                    max_restores_per_step=a.max_restores_per_step,
+                                    specs={s: specs[s] for s in skills})
+                ev = evaluate_student(ev_env, student, n_ev)
+            ev["seconds"] = time.time() - t_ev
+            ledger.tick("eval", skills=list(skills), backend=a.backend, num_envs=N)
+            (out / "eval.json").write_text(json.dumps(ev, indent=1))
+    summary = {"status": status, "out": str(out), "skills": list(skills), "num_envs": N, "progress": state,
+               "bank_build_s": bank_s, "wall_s": time.time() - run_start,
+               "bank_sizes": [len(s) for s in bank.snaps], "eval": ev}
+    if status == "stopped_budget":
+        print(f"STOP AND ASK: GPU-hour cap {max_h} h reached (configs/budget.yaml)")
+    print("TRAIN_RESULT " + json.dumps(summary))
+    return summary
+
+
+@torch.no_grad()
+def evaluate_student(env: SkillRLEnv, student: StudentPolicy, episodes: int, max_steps: int | None = None
+                     ) -> dict[str, Any]:
+    """Deterministic student rollouts (noisy perception, bank start states) until ``episodes`` episodes
+    finished; success per skill = the spec's success predicate (what admission and the fallback score)."""
+    student.eval()
+    env.pop_stats()
+    obs = env.get_observations()
+    h = None
+    cap = max_steps or (episodes // max(env.num_envs, 1) + 2) * env.max_episode_length + env.max_episode_length
+    succ: dict[str, list[float]] = {}
+    for _ in range(int(cap)):
+        if student.gru_on:
+            mu, _, h = student(obs["student_frame"][None], h)
+            a = mu[0]
+        else:
+            a, _, _ = student(obs["student"])
+        obs, _, done, _ = env.step(a.clamp(-1, 1))
+        if student.gru_on and h is not None:
+            h = h * (1.0 - done.float())[None, :, None]
+        for k, v in env.ep_stats.items():
+            if k.startswith("success/"):
+                succ.setdefault(k[8:], []).extend(v)
+        env.ep_stats.clear()
+        if sum(len(v) for v in succ.values()) >= episodes:
+            break
+    return {"success": {k: float(np.mean(v)) for k, v in succ.items()},
+            "episodes": {k: len(v) for k, v in succ.items()},
+            "metric": "spec success predicate (privileged check), student on noisy perception, fresh start bank"}
+
+
+if __name__ == "__main__":
+    main()

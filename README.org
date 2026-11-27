@@ -121,6 +121,7 @@
    5. Scaling curve over library size
    6. Seam gap (clean vs perturbed starts)
    7. Latency p50/p95
+   8. *Skill abstraction level* (key result): coarse task-level skills vs contact-state changes (~0.4–2 s) vs fine primitives; full pipeline per level, paired seeds
 ** Go/no-go gates
    - Branching fidelity
    - Arbiter latency ≤ ~80 ms
@@ -144,7 +145,7 @@
    8. Scale-up (kitchen station)
    9. Full evaluation
 ** Priority if short on time
-   Kill test > noise-robust RL > planner in loop > COVE rounds > kitchen
+   Kill test > skill abstraction comparison > noise-robust RL > planner in loop > COVE rounds > kitchen
 ** Sharing the GPU
 ** Afterwards: reserved month (only if encouraging)
 

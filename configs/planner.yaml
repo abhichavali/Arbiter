@@ -1,0 +1,25 @@
+# Layer 1 planner (cove/planner). API key comes ONLY from $ANTHROPIC_API_KEY.
+model: claude-sonnet-5-5
+effort: medium            # low | medium | high  (README: medium, try low)
+thinking: adaptive        # adaptive | between_tools (thinking off; effort must be <= high)
+output_mode: ids          # ids (fast path: candidate IDs only) | full (planner writes skill+params)
+contingency_mode: free    # free | progress_only | forced_5050  (ablation switch)
+target_options: 30        # total incl. escalate_replan + retreat_and_hold
+max_options: 40           # hard cap after expansion
+min_valid_options: 2      # fewer valid non-mandatory options => output rejected, keep previous set
+max_candidates: 240       # cap on code-enumerated candidates
+include_held_out: true    # held-out skills are still offered by the planner
+image_max_side: 384       # px, long side after downscale
+jpeg_quality: 75
+stereo: both              # both | left
+refresh_period_s: 1.5     # AsyncPlannerLoop period (README: 1-2 s)
+max_tokens: 8000          # non-streaming; only used tokens are billed
+timeout_s: 20.0
+max_retries: 1
+structured_output: true   # output_config.format json_schema
+fallbacks: default        # server-side refusal fallback (beta); null to disable
+cache_ttl: 5m             # 5m | 1h  (calls are <5 min apart, 5m is strictly cheaper)
+# USD per 1M tokens. cache_write = 1.25x input (5m TTL).
+pricing:
+  claude-sonnet-5-5: {input: 2.0, output: 10.0, cache_read: 0.10, cache_write: 2.50}
+  claude-sonnet-5:   {input: 2.0, output: 10.0, cache_read: 0.20, cache_write: 2.50}

@@ -1,0 +1,90 @@
+# Data engine (cove/data). States are stored, labels are derived (relabel on library change).
+library: cove.skills.defaults:default_library  # module:function -> SkillLibrary (called with privileged=...)
+privileged_skills: true                 # scripted skills read SimState (must be labeled in results)
+level: mid    # skill abstraction level: coarse | mid | fine. Non-mid levels replace `library` and `plans`
+              # with cove.skills.levels' (library_for / plan_for); CLI override: --level fine
+
+collect:
+  scene: counter
+  tasks: [put_mug_in_bin, stack_blocks, mug_on_plate, block_to_shelf]
+  num_envs: 8
+  episodes: {train: 80, val: 10, test: 10}
+  seed_base: {train: 0, val: 1000000, test: 2000000}   # disjoint seed ranges: split by episode, never by state
+  heldout_layout_episodes: 10      # extra test episodes (eval_set=test_heldout_layout), seeds from heldout_seed_base
+  heldout_seed_base: 3000000
+  max_episode_steps: 700
+  n_frames: 4                      # last-N stereo instants per state, rendered at the Arbiter rate (~8 Hz)
+  render_hw: [240, 320]
+  record_every_ticks: 2
+  record_prob: 1.0
+  epsilon: 0.15                    # random option at a chunk boundary
+  interrupt_prob: 0.03             # per tick
+  disturb_prob: 0.6                # per episode
+  disturb_kinds: [slip, push, tip, move_target, ee_bump]
+  disturb_tick_range: [4, 40]
+  disturbed_window_ticks: 8
+  planner_period_ticks: 12         # ~1.5 s planner refresh => stale subgoals (goal_reached positives)
+  target_options: 30
+  post_success_ticks: 4
+  episodes_per_shard: 64
+  store_trace: true
+  perception: true
+
+branch:
+  rollouts: 4
+  follow_up_horizon: 150           # greedy scripted-plan continuation after the chunk (0 = chunk only)
+  min_chunk_steps: 6
+  action_noise_std: 0.05
+  dynamics_noise: 0.05
+  perception_reseed: true
+  pool_objects: all                # all | task
+  pool_distractors: 1
+  max_pool: 64
+  batch_across_states: true
+  fidelity_horizon: 60
+  fidelity_tol: 0.005              # metres; measured on Isaac: <= 3 mm on contact (DECISIONS #27). MockSim is exact
+
+label:
+  w_success: 0.3
+  w_chunk: 0.35
+  w_horizon: 0.35
+  gamma: 0.5
+  t_ref: 200.0
+  regress_eps: 0.01
+  on_track_margin: 0.1
+  on_track_abs: 0.3
+  on_track_temp: 0.05
+  no_option_thresh: 0.35
+  no_option_temp: 0.07
+  no_option_exclude: [retreat_and_hold, escalate_replan]
+  good_thresh: 0.5
+  safe_default_q: 0.2
+  examples_per_state: 2
+  no_option_example_prob: 0.3
+  subset_min: 4
+  subset_max: 32
+  scripted_include_prob: 0.8
+  goal_reached_soft: 1.0
+
+# Scripted plans per task: behaviour policy during collection, greedy follow-up during branching,
+# and the MockPlanner script. Skill names must exist in the library (missing ones are skipped).
+plans:
+  # cove/skills default_library names; steps missing from a library are skipped (greedy picks the
+  # latest applicable step, so e.g. the 5-skill test library still works with these plans).
+  put_mug_in_bin:
+    steps: [[reach_above, {obj: mug_0}], [grasp, {obj: mug_0}], [lift, {obj: mug_0}],
+            [carry_above, {obj: mug_0, dest: bin_0}], [place_in, {obj: mug_0, dest: bin_0}]]
+    recovery: [[regrasp, {obj: mug_0}], [upright, {obj: mug_0}], [back_off, {obj: mug_0}], [retreat_and_hold, {}]]
+  stack_blocks:
+    steps: [[reach_above, {obj: block_0}], [grasp, {obj: block_0}], [lift, {obj: block_0}],
+            [carry_above, {obj: block_0, dest: block_1}], [stack_on, {obj: block_0, base: block_1}]]
+    recovery: [[regrasp, {obj: block_0}], [back_off, {obj: block_0}], [retreat_and_hold, {}]]
+  mug_on_plate:
+    steps: [[reach_above, {obj: mug_0}], [grasp, {obj: mug_0}], [lift, {obj: mug_0}],
+            [carry_above, {obj: mug_0, dest: plate_0}], [place_in, {obj: mug_0, dest: plate_0}]]
+    recovery: [[regrasp, {obj: mug_0}], [upright, {obj: mug_0}], [back_off, {obj: mug_0}], [retreat_and_hold, {}]]
+  block_to_shelf:
+    steps: [[reach_above, {obj: block_1}], [grasp, {obj: block_1}], [lift, {obj: block_1}],
+            [carry_above, {obj: block_1, dest: shelf_zone_0}], [place_in, {obj: block_1, dest: shelf_zone_0}]]
+    recovery: [[regrasp, {obj: block_1}], [push_to, {obj: block_1, dest: shelf_zone_0}], [back_off, {obj: block_1}],
+               [retreat_and_hold, {}]]

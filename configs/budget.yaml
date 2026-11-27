@@ -1,0 +1,11 @@
+# Cost discipline. Stop and ask the user when a limit is hit.
+api:
+  budget_usd: 40.0        # placeholder, see DECISIONS.md #5
+  warn_fraction: 0.75
+  openrouter_budget_usd: 10.0   # user hard limit (2026-11-27) on total OpenRouter spend
+  ledger_path: runs/api_ledger.jsonl   # one line per call: model, tokens, usd, latency
+gpu:
+  max_hours_per_run: 12   # README: stop and ask above this
+  ledger_path: runs/gpu_ledger.jsonl
+  checkpoint_minutes: 30
+deadline_days: 3
