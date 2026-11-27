@@ -7,22 +7,23 @@ level: mid    # skill abstraction level: coarse | mid | fine. Non-mid levels rep
 collect:
   scene: counter
   tasks: [put_mug_in_bin, stack_blocks, mug_on_plate, block_to_shelf]
-  num_envs: 8
-  episodes: {train: 80, val: 10, test: 10}
+  num_envs: 64                     # collect (cameras, 256 px); branch runs with --num-envs 2048 (BRANCH_NUM_ENVS)
+  episodes: {train: 128, val: 18, test: 18}   # sized from measured branching throughput (~2.2 s/state)
   seed_base: {train: 0, val: 1000000, test: 2000000}   # disjoint seed ranges: split by episode, never by state
-  heldout_layout_episodes: 10      # extra test episodes (eval_set=test_heldout_layout), seeds from heldout_seed_base
+  heldout_layout_episodes: 0       # extra test episodes (eval_set=test_heldout_layout), seeds from heldout_seed_base
   heldout_seed_base: 3000000
   max_episode_steps: 700
   n_frames: 4                      # last-N stereo instants per state, rendered at the Arbiter rate (~8 Hz)
   render_hw: [256, 256]             # rendered directly at the Arbiter input size (mono used, stereo stored)
-  record_every_ticks: 2
+  record_every_ticks: 3
+  record_every_ticks_disturbed: 1  # every tick inside the post-disturbance window (recovery states oversampled)
   record_prob: 1.0
   epsilon: 0.15                    # random option at a chunk boundary
   interrupt_prob: 0.03             # per tick
-  disturb_prob: 0.6                # per episode
+  disturb_prob: 0.85               # per episode
   disturb_kinds: [slip, push, tip, move_target, ee_bump]
   disturb_tick_range: [4, 40]
-  disturbed_window_ticks: 8
+  disturbed_window_ticks: 10
   planner_period_ticks: 12         # ~1.5 s planner refresh => stale subgoals (goal_reached positives)
   target_options: 30
   post_success_ticks: 4
@@ -31,38 +32,43 @@ collect:
   perception: true
 
 branch:
-  rollouts: 4
-  follow_up_horizon: 150           # greedy scripted-plan continuation after the chunk (0 = chunk only)
+  rollouts: 3
+  follow_up_horizon: 120           # greedy scripted-plan continuation after the chunk (0 = chunk only)
   min_chunk_steps: 6
   action_noise_std: 0.05
   dynamics_noise: 0.05
   perception_reseed: true
-  pool_objects: all                # all | task
+  pool_objects: task               # all | task (task objects + pool_distractors random present others): ~23 options
   pool_distractors: 1
   max_pool: 64
   batch_across_states: true
+  keep_prob: 0.5                   # branch a deterministic half of the regular states (budget: ~2.2 s/state on Isaac)
+  keep_prob_disturbed: 1.0         # every post-disturbance (recovery) state is branched
   fidelity_horizon: 60
   fidelity_tol: 0.005              # metres; measured on Isaac: <= 3 mm on contact (DECISIONS #27). MockSim is exact
 
 label:
-  w_success: 0.3
-  w_chunk: 0.35
-  w_horizon: 0.35
+  # progress-heavy (Isaac v1 inspection): with w_success 0.3 a no-progress back_off tied a 1/3-successful grasp
+  w_success: 0.1
+  w_chunk: 0.45
+  w_horizon: 0.45
   gamma: 0.5
   t_ref: 200.0
   regress_eps: 0.01
+  noop_success_credit: 0.0         # Isaac v1 labels: 25% of states had best q = 0.3 ties of trivially-done options
+  noop_steps: 6                    # (back_off/release/reach_above already satisfied): no success credit for a no-op chunk
   on_track_margin: 0.1
-  on_track_abs: 0.3
+  on_track_abs: 0.1
   on_track_temp: 0.05
-  no_option_thresh: 0.35
-  no_option_temp: 0.07
-  no_option_exclude: [retreat_and_hold, escalate_replan]
+  no_option_thresh: 0.06           # nothing that succeeds (>= w_success) or progresses
+  no_option_temp: 0.02
+  no_option_exclude: [retreat_and_hold, escalate_replan, back_off, release]   # moving away is not a fix
   good_thresh: 0.5
   safe_default_q: 0.2
   examples_per_state: 2
   no_option_example_prob: 0.3
   subset_min: 4
-  subset_max: 32
+  subset_max: 16                   # = configs/arbiter.yaml prompt.max_options (K <= 16)
   scripted_include_prob: 0.8
   goal_reached_soft: 1.0
 

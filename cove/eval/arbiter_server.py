@@ -59,6 +59,7 @@ class RemoteArbiter:
         ok, res = c.recv()
         if not ok:
             raise RuntimeError(f"arbiter server error: {res}")
+        res = [_unplain(o) for o in res]
         wall = (time.perf_counter() - t0) * 1e3
         comp = sum(o.latency_ms for o in res)
         self.latencies_ms.append(comp)
@@ -126,26 +127,73 @@ class ServerProcess:
         self.close()
 
 
+def _plain(o: Any) -> Any:
+    """ArbiterOutput -> pickle without numpy objects: the Arbiter venv runs numpy 2 (``numpy._core``) and the
+    Isaac python numpy 1, which cannot unpickle numpy-2 arrays. Floats/lists only; RemoteArbiter rebuilds arrays."""
+    import dataclasses
+
+    import numpy as np
+
+    d = dataclasses.asdict(o) if dataclasses.is_dataclass(o) else dict(o)
+    d["q"] = [float(v) for v in np.asarray(d["q"]).reshape(-1)]
+    for k in ("on_track", "goal_reached", "no_option", "latency_ms"):
+        d[k] = float(d[k])
+    d["params"] = {k: (v.tolist() if hasattr(v, "tolist") else v) for k, v in (d.get("params") or {}).items()}
+    return ("__arbiter_output__", d)
+
+
+def _unplain(x: Any) -> Any:
+    if isinstance(x, tuple) and len(x) == 2 and x[0] == "__arbiter_output__":
+        import numpy as np
+
+        from cove.core.types import ArbiterOutput
+
+        d = dict(x[1])
+        d["q"] = np.asarray(d["q"], dtype=np.float32)
+        return ArbiterOutput(**d)
+    return x
+
+
 def serve(arbiter: Any, port: int, host: str = "127.0.0.1", max_clients: int | None = None) -> None:
+    """One thread per client connection (several methods / experiments in one eval process each hold a
+    connection; a serial accept loop deadlocked the second one). Model calls are serialized by a lock."""
+    import threading
+
+    lock = threading.Lock()
+
+    def handle(conn) -> None:
+        with conn:
+            while True:
+                try:
+                    cmd, payload = conn.recv()
+                except (EOFError, OSError):
+                    break
+                if cmd == "close":
+                    break
+                try:
+                    res = []
+                    mb = max(1, int(os.environ.get("COVE_ARBITER_MAX_BATCH", "1")))
+                    with lock:  # chunks of mb prompts: one robot = one prompt per tick (latency as deployed);
+                        for i in range(0, len(payload), mb):  # a 24-prompt batch OOMed next to Isaac
+                            ch = payload[i:i + mb]
+                            res += (arbiter.decide_batch(ch) if hasattr(arbiter, "decide_batch")
+                                    else [arbiter.decide(x) for x in ch])
+                    conn.send((True, [_plain(o) for o in res]))
+                except Exception as e:  # keep serving; the client raises
+                    conn.send((False, f"{type(e).__name__}: {e}"))
+
     with Listener((host, port), authkey=_authkey()) as lst:
         n = 0
         print(f"[arbiter_server] {getattr(arbiter, 'name', 'arbiter')} listening on {host}:{port}", flush=True)
+        threads = []
         while max_clients is None or n < max_clients:
             conn = lst.accept()
             n += 1
-            with conn:
-                while True:
-                    try:
-                        cmd, payload = conn.recv()
-                    except EOFError:
-                        break
-                    if cmd == "close":
-                        break
-                    try:
-                        conn.send((True, arbiter.decide_batch(payload) if hasattr(arbiter, "decide_batch")
-                                   else [arbiter.decide(x) for x in payload]))
-                    except Exception as e:  # keep serving; the client raises
-                        conn.send((False, f"{type(e).__name__}: {e}"))
+            th = threading.Thread(target=handle, args=(conn,), daemon=True)
+            th.start()
+            threads.append(th)
+        for th in threads:
+            th.join()
 
 
 def main(argv: Sequence[str] | None = None) -> int:

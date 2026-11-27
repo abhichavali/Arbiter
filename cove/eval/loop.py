@@ -286,7 +286,8 @@ class _Timed:
 # The loop
 # --------------------------------------------------------------------------
 def run_batch(sim: SimBackend, library: SkillLibrary, episodes: Sequence[EvalEpisode], method: MethodRuntime,
-              cfg: LoopConfig, data_cfg: DataConfig, decomposer: Any = None) -> list[EpisodeResult]:
+              cfg: LoopConfig, data_cfg: DataConfig, decomposer: Any = None,
+              log: Callable[[str], None] | None = None) -> list[EpisodeResult]:
     """Run ``len(episodes) <= sim.num_envs`` episodes in parallel; returns one result per episode."""
     B = sim.num_envs
     n = len(episodes)
@@ -316,11 +317,15 @@ def run_batch(sim: SimBackend, library: SkillLibrary, episodes: Sequence[EvalEpi
     timing = {"arbiter_ms": [], "planner_s": [], "control_step_ms": [], "sim_step_ms": [], "render_ms": []}
     t_wall0 = time.perf_counter()
     t = 0
+    new = timed.state()
     while t <= cfg.max_steps:
         active = [e for e in range(n) if not envs[e].ended]
         if not active:
             break
-        st = timed.state()
+        st = new  # state after the previous step (one state() per control step)
+        if log is not None and t % 150 == 0 and t:
+            log(f"[loop] {method.name} t={t} active={len(active)}/{n} succ={sum(v.success_step is not None for v in envs)} "
+                f"wall={time.perf_counter() - t_wall0:.0f}s")
         # ---- disturbances (exact steps) ----
         fired = False
         for e in active:
@@ -353,7 +358,7 @@ def run_batch(sim: SimBackend, library: SkillLibrary, episodes: Sequence[EvalEpi
                 env.pending = None
         t0 = time.perf_counter()
         ns = len(timed.step_s)
-        runner.step(st)
+        _, _, new = runner.step(st)
         timing["control_step_ms"].append((time.perf_counter() - t0) * 1e3)
         timing["sim_step_ms"].append(sum(timed.step_s[ns:]) * 1e3)
         for e in active:
@@ -640,7 +645,8 @@ def _result(env: _Env, method: MethodRuntime, cfg: LoopConfig, timing: dict, wal
         "option_set_size": float(np.mean(env.n_options)) if env.n_options else None,
         "arbiter_ms": _summ(env.arb_ms),
     }
-    trace = {"episode_id": sp.episode_id, "method": method.name, "ticks": env.ticks, "option_sets": env.option_sets,
+    trace = {"episode_id": sp.episode_id, "method": method.name, "goal": env.goal, "loop_cfg": to_jsonable(asdict(cfg)),
+             "ticks": env.ticks, "option_sets": env.option_sets,
              "disturbances": env.disturb, "timing": {k: _summ(v) for k, v in timing.items()},
              "batch_wall_s": wall, "batch_size": n_batch, "spec": to_jsonable(asdict(sp))}
     return EpisodeResult(outcome, trace)
@@ -652,6 +658,6 @@ def run_episodes(sim: SimBackend, library: SkillLibrary, episodes: Sequence[Eval
     out: list[EpisodeResult] = []
     B = sim.num_envs
     for i in range(0, len(episodes), B):
-        out += run_batch(sim, library, episodes[i:i + B], method, cfg, data_cfg, decomposer)
+        out += run_batch(sim, library, episodes[i:i + B], method, cfg, data_cfg, decomposer, log=log)
         log(f"[eval] {method.name}: {len(out)}/{len(episodes)} episodes")
     return out

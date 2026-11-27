@@ -3,9 +3,10 @@
 # labels/v<k>/test.jsonl only. Any result produced with backend=mock is stamped "NOT A FINDING" and is
 # refused by `python -m cove.eval.report`.
 
-num_envs: 8                 # episodes run in parallel per batch
-branch_envs: 64             # separate branch sim for greedy foresight / oracle / decomposition
-render_hw: [240, 320]
+num_envs: 24                # episodes run in parallel per batch
+branch_envs: 64             # separate branch sim for greedy foresight / oracle / decomposition (mock only)
+branch_remote: null         # host:port of cove.eval.branch_server (REQUIRED on isaac: one IsaacSim per process)
+render_hw: [256, 256]       # = configs/data.yaml collect.render_hw (Arbiter input size; same camera as the data)
 planner: mock               # mock | sonnet  (DECISIONS #8: live Sonnet only in evaluation episodes)
 n_boot: 2000
 seed: 0
@@ -13,7 +14,7 @@ data_root: null             # labeled dataset (cove/data layout) for the offline
 label_version: null         # labels/v<k>; null = highest present
 tasks: [put_mug_in_bin, stack_blocks, mug_on_plate, block_to_shelf]
 episodes: {test: 48, test_heldout_layout: 24}
-disturbance_kinds: [none, slip, push, tip, move_target, ee_bump]
+disturbance_kinds: [slip, push, tip, move_target, ee_bump]   # kill test = disturbance-recovery episodes (every episode disturbed once)
 disturbance_magnitude: [0.5, 1.5]
 privileged_skills: null     # null = configs/data.yaml privileged_skills; false = noisy-state students
 
@@ -27,12 +28,14 @@ loop:
   planner_period_steps: 75  # 1.5 s
   planner_latency_steps: 50 # modelled Sonnet latency (~1 s) in sim-time mode
   planner_latency_mode: fixed   # fixed | measured
-  arbiter_delay_steps: 3    # ~60 ms Arbiter compute -> action delay
-  arbiter_delay_mode: fixed # fixed | measured (ceil(latency_ms / 20 ms))
+  arbiter_delay_steps: 4    # = ceil(measured deployed Arbiter p95 75 ms / 20 ms) (DECISIONS #30), same for EVERY method
+  arbiter_delay_mode: fixed # fixed | measured. Not 'measured' in batched eval: 24 interleaved envs defeat the CUDA-graph
+                            # fast path (shape changes every call -> recaptures, OOM) and greedy's wall time is branching
   perception: true
-  target_options: 30
-  decompose: true           # oracle Q-hat at option starts (vocabulary / selection / execution)
-  decompose_max: 12
+  target_options: 16        # = Arbiter K <= 16 (DECISIONS #30); same option sets for every method
+  decompose: false          # oracle Q-hat at switch decisions (vocabulary / selection / execution); costly on Isaac:
+                            # single-state branch calls step the whole branch sim -> enable for the final kill test only
+  decompose_max: 4
   good_thresh: 0.5
 
 # Methods (cove/eval/methods.py). checkpoint: LoRA/head dir (train_lora --out .../final).
@@ -41,8 +44,13 @@ methods:
   zero_shot_d3:     {kind: arbiter, model: zero_shot_d3}
   cnn:              {kind: arbiter, model: cnn, checkpoint: null}
   siglip:           {kind: arbiter, model: siglip, checkpoint: null}
-  greedy_foresight: {kind: greedy_foresight, rollouts: 2, horizon_steps: 60, every_ticks: 1}
-  oracle:           {kind: oracle, rollouts: 4, follow_up_horizon: 150, every_ticks: 2}
+  # PRIVILEGED sim-only baselines. Compute per decision: K options x rollouts x (chunk <= horizon [+ follow-up]).
+  # greedy: K~16-30 x 2 x 60 steps = 2-3.6k env-steps per decision at 4.2 Hz (re-plans every 2nd tick).
+  # greedy goes through the SAME Switcher (hysteresis, default continue, margin) as the Arbiter: a running chunk is
+  # kept unless an alternative wins by the margin (direct argmax restarted chunks: flapping 0.93 in mock).
+  greedy_foresight: {kind: greedy_foresight, rollouts: 2, horizon_steps: 60, every_ticks: 2, switching: switcher}
+  # oracle: label definition (chunk capped at 200 steps + 120-step greedy follow-up), 2 rollouts, re-plans at 1.4 Hz.
+  oracle:           {kind: oracle, rollouts: 2, horizon_steps: 200, follow_up_horizon: 120, every_ticks: 6}
   vlm_only_1hz:     {kind: vlm_only, chooser: auto, period_steps: 50}
   no_recovery:      {kind: arbiter, model: d3_lora, checkpoint: null, planner_mode: progress_only}
   random:           {kind: random}

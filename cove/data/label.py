@@ -77,6 +77,10 @@ def rollout_values(br: BranchResult, cfg: LabelConfig, n_stages: int | None = No
     dh = np.asarray(br.progress, dtype=float)
     dc = np.asarray(br.effects.get("chunk_progress", dh), dtype=float)
     t = np.asarray(br.effects.get("t_end", br.steps), dtype=float)
+    if getattr(cfg, "noop_success_credit", 1.0) != 1.0:
+        steps = np.asarray(br.steps, dtype=float)
+        noop = (steps <= getattr(cfg, "noop_steps", 6)) & (dc <= 1e-9)
+        s = np.where(noop, s * cfg.noop_success_credit, s)
     v = (cfg.w_success * s + cfg.w_chunk * np.clip(dc / u, 0, 1)
          + cfg.w_horizon * np.clip(dh / u, 0, 1) * cfg.gamma ** (t / cfg.t_ref))
     v = np.where((dc < -cfg.regress_eps) | (dh < -cfg.regress_eps), 0.0, v)
@@ -154,6 +158,8 @@ class Labeler:
             br = res.get(branch_key(s, card.version, p))
             if br is None:
                 self.missing += 1
+                if self.cfg.label.skip_incomplete:
+                    return None
                 continue
             out.append(_Pooled((s, p), q_value(br, self.cfg.label), card_kind(card, (s, p), ctx),
                                (s, params_hash(p)) in scripted))

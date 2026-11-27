@@ -134,9 +134,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="print the whitelisted verifier requests; no API")
     ap.add_argument("--out", default=None)
     a = ap.parse_args(argv)
+    code = 1
+    try:
+        code = _run(a)
+    except BaseException:  # noqa: BLE001 - print before the hard exit below
+        import traceback
+
+        traceback.print_exc()
+        raise
+    finally:
+        if a.backend == "isaac":  # Kit hangs on graceful shutdown (cove.envs.isaac.hard_exit)
+            from cove.envs.isaac import hard_exit
+
+            hard_exit(code)
+    return code
+
+
+def _run(a: argparse.Namespace) -> int:
     from cove.data.backends import make_sim
 
-    sim = make_sim(a.backend, a.num_envs, render_hw=(32, 40) if a.backend == "mock" else None)
+    kw = {"cameras": False} if a.backend == "isaac" else {"render_hw": (32, 40)}
+    sim = make_sim(a.backend, a.num_envs, **kw)
     preds = dict(p.split("=", 1) for p in a.predicate) if a.predicate else None
     if preds is not None:
         writer = None

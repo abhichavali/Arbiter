@@ -124,10 +124,7 @@ class Foresight:
             all_jobs.append(jobs)
             n_opt += len(options)
         units = [(j, r) for jobs in all_jobs for j in jobs if j is not None for r in range(j.n)]
-        B = self.sim.num_envs
-        steps = 0
-        for i in range(0, len(units), B):
-            steps += self.br._run_units(units[i:i + B])
+        steps = self.br._run_units(units) if units else 0  # streaming: slots are refilled as rollouts finish
         out = [[self.br._result(j) if j is not None else None for j in jobs] for jobs in all_jobs]
         self.stats.calls += len(requests)
         self.stats.options += n_opt

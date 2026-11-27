@@ -152,11 +152,12 @@ class Collector:
         greedy = {s.task: GreedyPlan(eps[e].ctx.plan, self.lib) for e, s in enumerate(specs)}
         n_rec = 0
         t0 = time.perf_counter()
+        new = sim.state()
         for t in range(c.max_episode_steps + 1):
             active = [e for e in range(n) if not eps[e].ended]
             if not active:
                 break
-            st = sim.state()
+            st = new  # state after the previous step (one state() per control step)
             if t % ARBITER_EVERY == 0:
                 tick = t // ARBITER_EVERY
                 if self._disturb(eps, active, tick, t, st):
@@ -174,7 +175,10 @@ class Collector:
                     if tick % c.planner_period_ticks == 0 or ep.optset is None:
                         ep.holder[0] = int(ep.ctx.stage(sub, self.scene)[0])
                         ep.optset = ep.planner.plan(PlanRequest(None, t, ep.optset, "periodic", env_index=e))
-                    if tick % c.record_every_ticks == 0 and ep.rng.random() < c.record_prob:
+                    in_win = ep.disturbance is not None and tick <= ep.disturbed_until
+                    every = c.record_every_ticks_disturbed if (in_win and c.record_every_ticks_disturbed > 0) \
+                        else c.record_every_ticks
+                    if tick % every == 0 and ep.rng.random() < c.record_prob:
                         self._record(ep, e, t, tick, runner)
                         n_rec += 1
                     if runner.current(e) is not None and ep.rng.random() < c.interrupt_prob:

@@ -138,7 +138,9 @@ def build_vlm_arbiter(model: str, spec: dict[str, Any], bc: BuildContext) -> tup
             raise ValueError("d3_lora needs a checkpoint (LoRA dir from train_lora --out .../final)")
         m.load_lora(ckpt)
         threads = ((bc.arbiter_cfg or {}).get("model") or {}).get("cpu_threads")  # 128 default threads -> latency outliers
-        return VLMArbiter(m, pcfg, temps, name="cove_arbiter", cpu_threads=threads), {"trained": True}
+        fast = bool(((bc.arbiter_cfg or {}).get("model") or {}).get("fast", True))
+        return VLMArbiter(m, pcfg, temps, name="cove_arbiter", cpu_threads=threads, fast=fast), {"trained": True,
+                                                                                                "fast": fast}
     if model == "zero_shot_d3":
         from cove.arbiter.baselines import zero_shot_d3_mini
 

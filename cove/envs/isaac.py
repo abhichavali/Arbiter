@@ -143,6 +143,12 @@ class IsaacSimCfg:
     physics_dt: float = 0.005
     decimation: int = 4
     env_spacing: float = 4.0
+    # Known bug (2026-11-27, open): with replication ON, env slot 0 (the clone source) loses the contact
+    # between a movable object and the counter after the object was parked under the counter and is put
+    # back above its parking spot (restore or pose write): it falls through; envs 1..N are exact.
+    # replicate_physics=False removes that, but breaks parking on the floor (mug_1 sinks to -0.25) and
+    # the contact branching-fidelity test, so it stays ON. Regression test (currently failing):
+    # tests/test_isaac_remote.py::test_parked_object_restored_onto_counter_stays_in_env0.
     replicate_physics: bool = True
     enhanced_determinism: bool = True  # PhysX GPU enhanced determinism (needed for branching fidelity)
     pos_scale: float = 0.01  # m per control step at |a|=1  (0.5 m/s, = MockSim MAX_LIN_SPEED*dt)

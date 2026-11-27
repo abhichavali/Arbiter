@@ -110,9 +110,9 @@ class _ForesightArbiter:
         if cur is None:
             ot = 1.0
         else:
-            others = [q[i] for i, o in enumerate(x.options) if i != cur and o.skill != ESCALATE_SKILL]
-            ref = max((max(others) if others else 0.0) - 0.1, 0.3)
-            ot = float(1.0 / (1.0 + np.exp(-(q[cur] - ref) / 0.05)))
+            from cove.data.label import on_track_value  # same on_track definition as the training labels
+
+            ot = on_track_value(np.asarray(q), [o.skill for o in x.options], cur, self.fs.data_cfg.label)
         return ArbiterOutput(ids, q, on_track=ot, goal_reached=self._goal(), no_option=no,
                              params={"fresh": True})
 
@@ -155,6 +155,13 @@ class GreedyForesightArbiter(_ForesightArbiter):
             if o.skill == ESCALATE_SKILL:
                 q[k] = 0.0
         out.q = q
+        # Myopia must not masquerade as "nothing fits": a 60-step look-ahead sees no progress for most long chunks,
+        # so its no_option (label formula) would read ~1 and the Switcher would escalate/retreat constantly
+        # (measured on Isaac val: 62 escalations per episode). Greedy never escalates and, when nothing looks
+        # useful within its horizon, the running chunk stays on track (default continue).
+        out.no_option = 0.0
+        if q.max() <= 1e-6:
+            out.on_track = 1.0
         # nothing looks useful within the horizon -> keep whatever is running (no restart loop)
         out.params = {"fresh": bool(q.max() > 0.0) or x.current_option_id is None}
         return out
