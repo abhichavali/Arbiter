@@ -108,6 +108,22 @@ class Env:
         return LoopConfig(switch=SwitchConfig(**sw) if sw else SwitchConfig(), **args)
 
 
+class _LazySim:
+    """Builds the episode simulator on first use: offline experiments (calibration on stored labels) then never
+    start Kit or allocate camera buffers next to the served Arbiter models."""
+
+    def __init__(self, factory: Callable[[], Any]):
+        self._factory = factory
+        self._sim = None
+
+    def __getattr__(self, k):
+        if k.startswith("_"):
+            raise AttributeError(k)
+        if self._sim is None:
+            self._sim = self._factory()
+        return getattr(self._sim, k)
+
+
 def make_env(cfg: dict, backend: str, out: str | Path, log: Callable[[str], None] = print,
              library: SkillLibrary | None = None) -> Env:
     from cove.data.backends import make_sim
@@ -128,7 +144,7 @@ def make_env(cfg: dict, backend: str, out: str | Path, log: Callable[[str], None
     arb_cfg = deep_merge(yaml.safe_load((REPO / "configs" / "arbiter.yaml").read_text()) or {},
                          cfg.get("arbiter_overrides") or {})  # sweep knobs: prompt / model / switching / train
     hw = tuple(cfg.get("render_hw", (240, 320)))
-    sim = make_sim(backend, int(cfg.get("num_envs", 8)), data_cfg.collect.scene, render_hw=hw)
+    sim = _LazySim(lambda: make_sim(backend, int(cfg.get("num_envs", 8)), data_cfg.collect.scene, render_hw=hw))
     bc = BuildContext(backend, lib, data_cfg, arb_cfg, cfg.get("planner", "mock"), int(cfg.get("branch_envs", 32)),
                       hw, data_cfg.collect.scene, branch_remote=cfg.get("branch_remote"))
     o = Path(out)
@@ -183,7 +199,8 @@ def make_episodes(env: Env, eval_set: str = "test", n: int | None = None, kinds:
     lo, hi = env.cfg.get("disturbance_magnitude", [0.5, 1.5])
     max_steps = int(env.cfg.get("loop", {}).get("max_steps", 900))
     out = []
-    for i in range(n):
+    off = int(env.cfg.get("episode_offset", 0) or 0)  # extend a paired design with NEW seeds (never re-run/drop)
+    for i in range(off, off + n):
         seed = int(base) + i
         # test split: never a train/val seed; val split (sweeps): never a train seed and never a TEST seed
         bad = tr[:1] + [(test_lo, 10**12)] if env.cfg.get("eval_split", "test") == "val" else tr
@@ -219,10 +236,18 @@ def run_method(env: Env, name: str, episodes: Sequence[EvalEpisode], loop_cfg: L
     lib = library or env.library
     bc = dataclasses.replace(env.bc, library=lib) if library is not None else env.bc
     m = build_method(name, spec, bc, loop_cfg)
+    rec = None
+    if env.cfg.get("record_frames"):  # opt-in demo frames (cove.eval.video); RAM holds one batch
+        from .video import EpisodeRecorder
+        rec = EpisodeRecorder(env.data_cfg, loop_cfg, env.out / "frames" / exp / f"{name}{'__' + cond if cond else ''}",
+                              name)
+        m = rec.wrap_method(m)
     t0 = time.perf_counter()
-    res = run_episodes(env.sim, lib, episodes, m, loop_cfg, env.data_cfg, decomposer,
+    res = run_episodes(rec.wrap_sim(env.sim) if rec else env.sim, lib, episodes, m, loop_cfg, env.data_cfg, decomposer,
                        log=lambda s: env.log(f"[{exp}{'/' + cond if cond else ''}] {s}"))
     wall = time.perf_counter() - t0
+    if rec is not None:
+        rec.save(res)
     tdir = env.out / "traces" / exp
     tdir.mkdir(parents=True, exist_ok=True)
     with open(tdir / f"{name}{'__' + cond if cond else ''}.jsonl", "w") as f:
@@ -400,7 +425,7 @@ def _test_labels(env: Env) -> Path | None:
     return labels_file(root, env.cfg.get("eval_split", "test"), env.cfg.get("label_version")) if root else None
 
 
-def offline_predict(arbiter, jsonl: Path, corruption: tuple[str, int] | None = None, batch: int = 16
+def offline_predict(arbiter, jsonl: Path, corruption: tuple[str, int] | None = None, batch: int = 4
                     ) -> dict[str, np.ndarray]:
     """Run an Arbiter over a labeled JSONL (test split). Returns aligned arrays for metrics."""
     from cove.arbiter.dataset import example_from_json, load_frames
@@ -575,6 +600,8 @@ def exp_calibration(env: Env) -> Path:
             continue
         d = offline_predict(arb, jsonl)
         preds[m] = d
+        np.savez(env.out / f"offline_preds_{m}_{env.cfg.get('eval_split', 'test')}.npz",  # post-hoc calibration studies
+                 **{k: v for k, v in d.items() if isinstance(v, np.ndarray)})
         met = offline_metrics(d, n_boot, int(e.get("n_bins", 10)))
         methods[m] = {**info, **met}
         top1[m] = met.get("top1_ci")

@@ -358,10 +358,20 @@ Findings:
   force there, so on Isaac every scripted chain dropped its object at the skill hand-over. Now,
   once the fingers stall on an object while commanded narrower, they keep a 1 cm squeeze until
   commanded > 4 mm wider than measured. Finger effort is capped at 40 N (asset: 200 N).
-- **Known physics oddity:** the measured finger width while holding is below the object width (5 cm
-  block -> 0.0295, 7 cm mug -> 0.0345), so the fingers sit 1-2 cm "inside" the object. The cause
-  is not found yet (finger collision mesh offset or penetration). `holding()` still works
-  (w < gw + 4 mm).
+- **Finger width vs object width (resolved 2026-11-27).** Early bring-up traces (02:49, before the
+  40 N finger-effort cap) showed widths of 0.0295 on a 5 cm block and 0.0345 on a 7 cm mug while
+  the hand was commanded fully closed. `scripts/remote/isaac_finger_probe.py` measured the current
+  config: the finger collision hulls (convexHull of the finger meshes) have their inner faces exactly
+  at the joint positions (inner-face gap 0.0797 at width 0.0800 open, -0.00003 at width 0.0002
+  closed), so `gripper_width` = sum of the finger joints is the true pad-to-pad distance. Holding
+  (keep-width or full-close command, before and after a lift): block 0.0495 (object 0.0500), mug
+  0.0697 (0.0705), i.e. <= 1 mm of penetration with the 40 N cap; with the asset's 200 N the mug
+  reads 0.0657 (4.8 mm of penetration). The 2 cm deficit was penetration under the old uncapped
+  finger force; nothing to fix now. `holding()` (w < gw + 4 mm) is unaffected either way.
+  Collision hulls in the hand frame: `panda_hand` spans y +-0.10 m, x +-0.032 m, and its lowest point
+  is 4.1 cm above the TCP; each finger is 2.1 cm wide (hand x) and its tip is 5 mm below the TCP.
+  So a push with the TCP 1 cm above the counter sweeps the 20 cm housing at 5-10 cm height, which
+  hits the bin wall and the mugs (`push_to`, cove/skills/scripted.py, aligns the hand to avoid it).
 - **Disturbances** are calibrated to MockSim and asserted in `smoke_isaac.py --sections disturb`
   and `test_disturbances_calibrated`. Measured, B=8:
   - push: 6.0 cm (kinematic 6-step slide, a held target is released first)

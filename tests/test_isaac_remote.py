@@ -354,3 +354,38 @@ def test_absent_objects_parked(isim):
             z = st.obj_pos[0, i, 2]
             if z < cfg.table_z - 0.5:  # parked: resting on the lowered floor, not falling
                 assert abs(z - (cfg.table_z + 0.5 * o.size[2] + PARK_DZ)) < 0.01, (o.name, z)
+
+
+@pytest.mark.gpu
+@pytest.mark.xfail(reason="open Isaac bug: env slot 0 + replicate_physics (see IsaacSimCfg.replicate_physics)",
+                   strict=False)
+def test_parked_object_restored_onto_counter_stays_in_env0(isim):
+    """Regression (2026-11-27): with replicate_physics=True, an object that sat parked under the
+    counter and was then restored onto the counter above its parking spot fell through the counter in
+    env slot 0 only (bowl_0 z 0.92 -> 0.47 within 15 steps); envs 1..N stayed put. The data worker hit
+    it replaying snapshots (park3.py). Restores twice into ALL envs, including 0."""
+    import copy
+
+    from cove.envs.isaac_scene import sample_layout
+
+    spec = isim.spec
+    j = spec.scene_info().index("bowl_0")
+    s_out = next(s for s in range(40) if not sample_layout(spec, np.random.default_rng([s, 0])).present[j])
+
+    def settle(n):
+        for _ in range(n):
+            isim.step(_idle(isim.state()))
+
+    isim.reset(seeds=[s_out] * B)
+    settle(10)
+    snap_out = isim.snapshot(0)
+    assert snap_out.payload["obj_root_pose"][j][2] < spec.table_z - 0.5
+    snap_up = copy.deepcopy(snap_out)  # same xy, resting on the counter
+    snap_up.payload["obj_root_pose"][j][2] = spec.table_z + 0.5 * spec.objects[j].size[2] + 0.001
+    for k in range(2):
+        isim.restore(snap_out, list(range(B)))
+        settle(10)
+        isim.restore(snap_up, list(range(B)))
+        settle(20)
+        z = isim.state().obj_pos[:, j, 2]
+        assert np.abs(z - (spec.table_z + 0.5 * spec.objects[j].size[2])).max() < 0.01, (k, z)

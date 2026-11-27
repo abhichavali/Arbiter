@@ -63,12 +63,15 @@ class OptionRunner:
         self._next = 0
         self.env_steps = 0  # total env-steps simulated (B per step)
         self.last_actions = np.zeros((self.B, ACTION_DIM))
+        self._inst: dict[str, Any] = {}
 
     # --------------------------------------------------------- assignment
     def assign(self, env_ids: Sequence[int], skill: str, params: dict[str, Any]) -> Group:
         ids = np.asarray([int(e) for e in env_ids], dtype=np.int64)
         card = self.lib.card(skill)
-        inst = self.lib.make(skill)
+        inst = self._inst.get(skill)
+        if inst is None:  # ONE instance per skill name, shared by every group running it (per-env params / state)
+            inst = self._inst[skill] = self.lib.make(skill)
         inst.begin(list(ids), [dict(params) for _ in ids], self.scene)
         try:
             expr = format_template(card.done_when, params)
@@ -111,17 +114,30 @@ class OptionRunner:
         self.noise_on[np.asarray(env_ids, dtype=np.int64)] = on
 
     # ---------------------------------------------------------------- step
+    def _live(self) -> dict[str, list[tuple[Group, np.ndarray]]]:
+        """skill name -> [(group, its envs still assigned to it)]"""
+        out: dict[str, list[tuple[Group, np.ndarray]]] = {}
+        for g in self.groups.values():
+            mine = g.env_ids[self.env_group[g.env_ids] == g.gid]
+            if len(mine):
+                out.setdefault(g.skill, []).append((g, mine))
+        return out
+
     def step(self, state: SimState | None = None) -> tuple[np.ndarray, np.ndarray, SimState]:
         """One control step. Returns (done (B,), timeout (B,), state after the step).
-        Envs that finished are released (idle) before returning."""
+        Envs that finished are released (idle) before returning.
+
+        Batched: one ``act`` per SKILL (all its groups' envs at once; skills take per-env params), one
+        ``check_batch`` per distinct grounded done_when, one ``failed``/``finished`` call per skill."""
         st = self.sim.state() if state is None else state
         noisy = self.perc.observe(st) if self.perc is not None else None
         a = hold_action(st)
-        for g in list(self.groups.values()):
-            obs = st if (getattr(g.inst, "privileged", True) or noisy is None) else noisy
-            act = np.asarray(g.inst.act(list(g.env_ids), select(obs, g.env_ids)), dtype=float)
-            mine = self.env_group[g.env_ids] == g.gid
-            a[g.env_ids[mine]] = act[mine]
+        live = self._live()
+        for skill, parts in live.items():
+            inst = self._inst[skill]
+            ids = np.concatenate([m for _, m in parts])
+            obs = st if (getattr(inst, "privileged", True) or noisy is None) else noisy
+            a[ids] = np.asarray(inst.act(list(ids), select(obs, ids)), dtype=float)
         if self.noise_std > 0 and self.noise_on.any():
             for e in np.nonzero(self.noise_on & (self.env_group >= 0))[0]:
                 r = self.noise_rngs[e] if self.noise_rngs else np.random.default_rng()
@@ -135,20 +151,26 @@ class OptionRunner:
         new = self.sim.state()
         done = np.zeros(self.B, dtype=bool)
         timeout = np.zeros(self.B, dtype=bool)
-        for g in list(self.groups.values()):
-            mine = g.env_ids[self.env_group[g.env_ids] == g.gid]
-            if not len(mine):
-                continue
-            if g.done_expr is not None:
-                ok = check_batch(g.done_expr, select(new, mine), self.scene)
-                done[mine] = ok & (self.elapsed[mine] >= self.min_steps)
-            timeout[mine] = ~done[mine] & (self.elapsed[mine] >= g.max_steps)
+        by_expr: dict[str, list[np.ndarray]] = {}
+        for skill, parts in live.items():
+            for g, mine in parts:
+                if g.done_expr is not None:
+                    by_expr.setdefault(g.done_expr, []).append(mine)
+        for expr, ms in by_expr.items():
+            ids = np.concatenate(ms)
+            # evaluated on the FULL state (one cached predicate context per state) and indexed
+            done[ids] = check_batch(expr, new, self.scene)[ids] & (self.elapsed[ids] >= self.min_steps)
+        for skill, parts in live.items():
+            for g, mine in parts:
+                timeout[mine] = ~done[mine] & (self.elapsed[mine] >= g.max_steps)
             if self.stop_on_skill_end:  # optional skill methods (scripted skills): gave up / reached its end
-                for name in ("failed", "finished"):
-                    fn = getattr(g.inst, name, None)
-                    if callable(fn):
-                        m = mine[~done[mine]]
-                        if len(m):
+                inst = self._inst[skill]
+                ids = np.concatenate([m for _, m in parts])
+                m = ids[~done[ids]]
+                if len(m):
+                    for name in ("failed", "finished"):
+                        fn = getattr(inst, name, None)
+                        if callable(fn):
                             timeout[m] |= np.asarray(fn(list(m)), dtype=bool) & (self.elapsed[m] >= self.min_steps)
         fin = np.nonzero(done | timeout)[0]
         self.release(fin)

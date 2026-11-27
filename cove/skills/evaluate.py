@@ -63,7 +63,10 @@ def prepare(sim: SimBackend, case: StartCase, teacher: SkillLibrary, env_ids, se
     """Reset ``env_ids`` with ``seeds`` and drive them to the case's start state (privileged)."""
     sim.reset(list(seeds), env_ids=list(env_ids))
     for name, p in case.prefix:
-        run_skill(sim, teacher.make(name), env_ids, p)
+        sk = teacher.make(name)
+        # teacher helpers with done_when ``false`` (levels._teacher: hover_above, close_hand) run until
+        # their own phase machine finishes
+        run_skill(sim, sk, env_ids, p, stop_on_skill_end=sk.card.done_when.strip() == "false")
     if case.disturb is not None:
         sim.disturb(case.disturb, list(env_ids))
         idle = np.zeros((sim.num_envs, 7))
@@ -88,7 +91,9 @@ def evaluate_case(sim: SimBackend, case: StartCase, lib: SkillLibrary, teacher: 
             per = perception_factory(sim, seeds)
     pre = check_batch(format_template(sk.card.precondition, case.params), sim.state(), sim.scene_info())
     r = run_skill(sim, sk, ids, case.params, perception=per)
+    fin = np.asarray(sk.finished(ids), bool) if hasattr(sk, "finished") else np.zeros(B, bool)
     return {"case": case.name, "skill": case.skill, "precondition_rate": float(pre.mean()),
+            "finished_rate": float((fin | r.success)[pre].mean()) if pre.any() else float("nan"),
             "success": float(r.success[pre].mean()) if pre.any() else float("nan"),
             "steps": float(r.steps[pre].mean()) if pre.any() else float("nan"),
             "competence_success": float(r.competence_last[r.success].mean()) if r.success.any() else float("nan"),

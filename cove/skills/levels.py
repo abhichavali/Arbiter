@@ -31,7 +31,7 @@ from cove.skills.evaluate import CASES as MID_CASES, StartCase, evaluate_case
 from cove.skills.fine import FINE_SKILLS
 from cove.skills.library import SkillLibrary
 from cove.skills.runner import SkillRunResult, run_skill
-from cove.skills.scripted import SCRIPTED_SKILLS, ScriptedConfig
+from cove.skills.scripted import CLOSED_W, SCRIPTED_SKILLS, ScriptedConfig, ScriptedSkill
 
 LEVELS = ("coarse", "mid", "fine")
 Step = tuple[str, dict[str, Any]]
@@ -240,7 +240,7 @@ def task_success(sim: SimBackend, task: str) -> str:
         return cfg.task(task).success
     from cove.envs.scenes import get_scene
 
-    return get_scene(sim.scene_info().name).task(task).success
+    return get_scene(sim.scene_info().scene).task(task).success
 
 
 def run_task(sim: SimBackend, level: str, task: str, env_ids: Sequence[int], privileged: bool = True,
@@ -271,19 +271,23 @@ LEVEL_CASES: dict[str, list[StartCase]] = {
         StartCase("clear_to", {"dest": BIN}),
         StartCase("retreat_and_hold", {}, _G), StartCase("escalate_replan", {}),
     ],
+    # Prefixes use teacher-only helpers (``_teacher``): ``hover_above`` really goes to the hover pose
+    # (reach_above's done_when ``above(ee,obj,0.02)`` holds at any height, so it stops at once from the
+    # home pose), ``close_hand`` closes the empty hand, and the fine prefix primitives get long budgets.
     "fine": [
-        StartCase("open_gripper", {}, [("grasp", {"obj": B1}), ("release", {}), (SAFE_SKILL, {})]),
+        StartCase("open_gripper", {}, [("close_hand", {})]),
         StartCase("align_over", {"obj": MUG}), StartCase("align_over", {"obj": B1}),
-        StartCase("descend_to", {"obj": MUG}, [("reach_above", {"obj": MUG, "height": 0.05})]),
-        StartCase("descend_to", {"obj": B0}, [("reach_above", {"obj": B0, "height": 0.05})]),
-        StartCase("close_gripper", {"obj": MUG}, [("reach_above", {"obj": MUG, "height": 0.05}),
-                                                  ("descend_to", {"obj": MUG})]),
+        StartCase("descend_to", {"obj": MUG}, [("hover_above", {"obj": MUG, "height": 0.05})]),
+        StartCase("descend_to", {"obj": B0}, [("hover_above", {"obj": B0, "height": 0.05})]),
+        StartCase("close_gripper", {"obj": MUG}, [("hover_above", {"obj": MUG, "height": 0.05}),
+                                                  ("descend_full", {"obj": MUG})]),
         StartCase("raise_to", {"height": 0.18}, [("grasp", {"obj": MUG})]),
         StartCase("move_toward", {"dest": BIN, "step": 0.1}, _GL),
         StartCase("lower_into", {"obj": MUG, "dest": BIN}, _GL + [("carry_above", {"obj": MUG, "dest": BIN})]),
         StartCase("lower_onto", {"obj": B0, "base": B1}, [("grasp", {"obj": B0}), ("lift", {"obj": B0}),
                                                           ("carry_above", {"obj": B0, "dest": B1})]),
-        StartCase("let_go", {"obj": MUG, "dest": BIN}, _GL + [("place_in_hold", {"obj": MUG, "dest": BIN})]),
+        StartCase("let_go", {"obj": MUG, "dest": BIN}, _GL + [("carry_above", {"obj": MUG, "dest": BIN}),
+                                                             ("place_in_hold", {"obj": MUG, "dest": BIN})]),
         StartCase("nudge_z", {"dir": "+z", "dist": 0.03}), StartCase("nudge_x", {"dir": "-x", "dist": 0.03}),
         StartCase("nudge_y", {"dir": "+y", "dist": 0.03}), StartCase("yaw_nudge", {"dir": "ccw"}),
         StartCase("retreat_and_hold", {}, _G), StartCase("escalate_replan", {}),
@@ -291,15 +295,33 @@ LEVEL_CASES: dict[str, list[StartCase]] = {
 }
 
 
+class _CloseHand(ScriptedSkill):
+    """Teacher-only prefix: close the (empty) hand where it is."""
+
+    CARD = SkillCard("close_hand", "Close the empty gripper.", (), ("progress",), "true", "false", 40)
+
+    def _plan(self, c) -> None:
+        c.tgt[:] = self.S["anchor"][c.ids]
+        c.grip[:] = -1.0
+        self._goto(c, (c.phase == 0) & ((c.w < CLOSED_W + 0.002) | (c.tp > 25)), self.DONE_PHASE)
+
+
 def _teacher() -> SkillLibrary:
-    """Prefix library: mid skills + the fine primitives that prefixes use (privileged)."""
-    lib = default_library(True)
-    for n in ("descend_to",):
-        cls = FINE_SKILLS[n]
-        lib.admit(cls.CARD, lambda cls=cls: cls(privileged=True))
+    """Prefix library (privileged): mid skills + teacher-only helpers (``hover_above``, ``close_hand``)
+    + the fine primitives that prefixes use, renamed and with long budgets (descend_full, place_in_hold) (prefixes must reach their state; the
+    fine library itself keeps its short max_steps). Helpers whose done_when is ``false`` are run until
+    their phase machine finishes (``evaluate.prepare``)."""
     from cove.skills.fine import LowerInto
-    lib.admit(replace(LowerInto.CARD, name="place_in_hold"), lambda: LowerInto(True, card=replace(
-        LowerInto.CARD, name="place_in_hold")))
+    from cove.skills.scripted import ReachAbove
+
+    lib = default_library(True)
+    hov = replace(ReachAbove.CARD, name="hover_above", done_when="false", max_steps=200)
+    lib.admit(hov, lambda: ReachAbove(True, card=hov))
+    lib.admit(_CloseHand.CARD, lambda: _CloseHand(True))
+    dt = replace(FINE_SKILLS["descend_to"].CARD, name="descend_full", max_steps=150)
+    lib.admit(dt, lambda: FINE_SKILLS["descend_to"](True, card=dt))
+    ph = replace(LowerInto.CARD, name="place_in_hold", max_steps=150)
+    lib.admit(ph, lambda: LowerInto(True, card=ph))
     return lib
 
 
@@ -339,8 +361,11 @@ def _summ(res: dict, B: int) -> dict[str, Any]:
     hist: dict[str, int] = {}
     for s, _ in res["chunks"]:
         hist[s] = hist.get(s, 0) + 1
+    d = np.asarray([k for _, k in res["chunks"]] or [0], float)
+    dur = {"mean": float(d.mean()), "p10": float(np.percentile(d, 10)), "p90": float(np.percentile(d, 90))}
     return {"success": float(np.mean(res["success"])), "n": int(B), "chunks_mean": float(np.mean(res["n_chunks"])),
-            "steps_per_env": res["steps"] / max(B, 1), "chunk_hist": hist}
+            "steps_per_env": res["steps"] / max(B, 1), "chunk_hist": hist,
+            "chunk_steps": dur, "chunk_ticks": {k: v / ARBITER_EVERY for k, v in dur.items()}}
 
 
 def evaluate_plan(sim: SimBackend, level: str, task: str, privileged: bool, seed: int = 9000,
@@ -408,7 +433,8 @@ def evaluate_recovery(sim: SimBackend, level: str, task: str, kind: str, privile
 def level_stats(level: str, sim: SimBackend | None = None, num_envs: int = 12, seed: int = 9000,
                 noisy: bool = True, delta: bool = True, delta_cases: int | None = None,
                 tasks: Sequence[str] = ("put_mug_in_bin", "stack_blocks"), noisy_plans: bool | None = None,
-                log: Callable[[str], Any] | None = None) -> dict[str, Any]:
+                log: Callable[[str], Any] | None = None, sections: Sequence[str] = ("cases", "plans", "delta"),
+                out: dict[str, Any] | None = None) -> dict[str, Any]:
     """Descriptive stats of a level's library on the counter scene. ``backend`` says where they were
     measured (MockSim numbers are mock-only, DECISIONS #3)."""
     from cove.envs.mock import MockSim
@@ -425,19 +451,20 @@ def level_stats(level: str, sim: SimBackend | None = None, num_envs: int = 12, s
     cs_trained = enumerate_candidates(cards, vocab_from_scene(scene), max_candidates=100000, include_held_out=False)
     per_skill: dict[str, dict[str, Any]] = {}
     durations: list[int] = []
-    for ci, case in enumerate(LEVEL_CASES[level]):
+    for ci, case in enumerate(LEVEL_CASES[level] if "cases" in sections else []):
         row: dict[str, Any] = {}
         for tag, lib in (("priv", lib_p), ("noisy", lib_n)) if noisy else (("priv", lib_p),):
-            out = evaluate_case(sim, case, lib, teacher, seed0=seed)
-            r: SkillRunResult = out["result"]
-            row[tag] = out["success"]
+            ev = evaluate_case(sim, case, lib, teacher, seed0=seed)
+            r: SkillRunResult = ev["result"]
+            row[tag] = ev["success"]
             row[f"{tag}_reasons"] = {x: int(sum(1 for y in r.terminated_reason if y == x))
                                      for x in set(r.terminated_reason)}
-            row[f"{tag}_steps"] = out["steps"]
+            row[f"{tag}_steps"] = ev["steps"]
+            row[f"{tag}_finished"] = ev.get("finished_rate", float("nan"))
             if tag == "priv":
                 durations += [int(s) for s in r.steps]
                 row["steps_mean"] = float(np.mean(r.steps))
-                row["pre"] = out["precondition_rate"]
+                row["pre"] = ev["precondition_rate"]
         per_skill.setdefault(case.skill, {"cases": []})["cases"].append({"case": case.name, **row})
         log(f"  [{level}] {case.name:52s} priv {row['priv']:.2f}  noisy {row.get('noisy', float('nan')):.2f}  "
             f"pre {row['pre']:.2f}  steps {row['steps_mean']:.0f}  {row.get('noisy_reasons', row['priv_reasons'])}")
@@ -448,8 +475,9 @@ def level_stats(level: str, sim: SimBackend | None = None, num_envs: int = 12, s
             v[tag] = float(np.mean(vals)) if vals else float("nan")
         v["steps_mean"] = float(np.mean([c["steps_mean"] for c in cs_]))
         v["max_steps"] = lib_p.card(k).max_steps
-    d = np.asarray(durations, float)
-    out: dict[str, Any] = {
+    d = np.asarray(durations or [0], float)
+    out = {} if out is None else out
+    out.update({
         "level": level, "backend": _backend(sim), "num_envs": sim.num_envs, "seed": seed,
         "n_skills": len(cards), "n_held_out": sum(c.held_out for c in cards),
         "n_candidates": len(cs.candidates), "n_candidates_trainable": len(cs_trained.candidates),
@@ -458,17 +486,19 @@ def level_stats(level: str, sim: SimBackend | None = None, num_envs: int = 12, s
                       "p90": float(np.percentile(d, 90) / ARBITER_EVERY)},
         "max_steps": {c.name: c.max_steps for c in cards},
         "max_chunks": MAX_CHUNKS[level],
-        "per_skill": per_skill,
-    }
-    plans = {}
-    for t in tasks:
+    })
+    if "cases" in sections:
+        out["per_skill"] = per_skill
+    else:
+        out.pop("dur_steps"), out.pop("dur_ticks")
+    plans = out.setdefault("plans", {})
+    for t in tasks if "plans" in sections else []:
         plans[t] = evaluate_plan(sim, level, t, True, seed)
         if noisy if noisy_plans is None else noisy_plans:
             plans[t]["noisy"] = evaluate_plan(sim, level, t, False, seed)
         log(f"  [{level}] plan {t}: priv {plans[t]['success']:.2f} noisy "
             f"{plans[t].get('noisy', {}).get('success', float('nan')):.2f}")
-    out["plans"] = plans
-    if delta:
+    if delta and "delta" in sections:
         cfg = AdmissionConfig()
         cases = [c for c in LEVEL_CASES[level] if c.skill not in (ESCALATE_SKILL,)]
         cases = cases[:delta_cases] if delta_cases else cases
@@ -515,13 +545,14 @@ def format_stats(s: dict[str, Any]) -> str:
     tag = "MockSim, mock-only numbers" if be == "mock" else f"measured on {be}, n={s.get('num_envs')} envs"
     lines = [f"== level {s['level']} ({tag}) ==",
              f"skills {s['n_skills']} (held out {s['n_held_out']}), grounded candidates {s['n_candidates']} "
-             f"(trainable {s['n_candidates_trainable']})",
-             "chunk steps mean/p10/p90 {mean:.0f}/{p10:.0f}/{p90:.0f}".format(**s["dur_steps"]) +
-             "  ticks {mean:.1f}/{p10:.1f}/{p90:.1f}".format(**s["dur_ticks"])]
-    for k, v in sorted(s["per_skill"].items()):
+             f"(trainable {s['n_candidates_trainable']})"]
+    if "dur_steps" in s:
+        lines.append("chunk steps mean/p10/p90 {mean:.0f}/{p10:.0f}/{p90:.0f}".format(**s["dur_steps"]) +
+                     "  ticks {mean:.1f}/{p10:.1f}/{p90:.1f}".format(**s["dur_ticks"]))
+    for k, v in sorted(s.get("per_skill", {}).items()):
         lines.append(f"  {k:18s} priv {v['priv']:.2f}  noisy {v.get('noisy', float('nan')):.2f}  "
                      f"steps {v['steps_mean']:6.1f} / max {v['max_steps']}")
-    for t, p in s["plans"].items():
+    for t, p in s.get("plans", {}).items():
         nz = p.get("noisy", {}).get("success", float("nan"))
         lines.append(f"  plan {t:16s} len {p['plan_len']}  success priv {p['success']:.2f} noisy {nz:.2f}  "
                      f"chunks {p['chunks_mean']:.1f}  steps/env {p['steps_per_env']:.0f}")
@@ -556,6 +587,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     ap.add_argument("--no_delta", action="store_true")
     ap.add_argument("--recovery", action="store_true", help="also run RECOVERY_CASES (priv + noisy)")
     ap.add_argument("--only_recovery", action="store_true")
+    ap.add_argument("--sections", default="cases,plans,delta")
+    ap.add_argument("--tasks", default="put_mug_in_bin,stack_blocks")
     ap.add_argument("--json", default=None)
     a = ap.parse_args(argv)
     allst = []
@@ -572,11 +605,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     try:
         for lv in a.levels.split(","):
             s_ = sim or _make_sim(a.backend, a.num_envs)
-            if a.only_recovery:
-                s = {"level": lv, "backend": _backend(s_), "num_envs": s_.num_envs}
-            else:
-                s = level_stats(lv, s_, seed=a.seed, delta=not a.no_delta, log=pr)
-            allst.append(s)
+            s = {"level": lv, "backend": _backend(s_), "num_envs": s_.num_envs}
+            allst.append(s)  # filled in place, so a crash still dumps what was measured
+            if not a.only_recovery:
+                level_stats(lv, s_, seed=a.seed, delta=not a.no_delta, log=pr, sections=a.sections.split(","),
+                            tasks=[t for t in a.tasks.split(",") if t], out=s)
             if a.recovery or a.only_recovery:
                 s["recovery"] = []
                 for task, kinds in RECOVERY_CASES.items():
