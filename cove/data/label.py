@@ -255,4 +255,6 @@ def main(argv: Sequence[str] | None = None) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    main()
+    from cove.data.cli import run_entry
+
+    run_entry(main)
