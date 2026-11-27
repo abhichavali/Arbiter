@@ -48,6 +48,9 @@ class SwitchConfig:
     # off-track-without-alternative. (Isaac kill test v1: 606 of 800 escalations were "start; best option is
     # escalate_replan" loops.)
     escalate_on_argmax: bool = True
+    # True: goal_reached -> "done" only requests a planner refresh; the running chunk and current_id are kept
+    # (False = v1: current_id cleared, the next tick re-starts the argmax).
+    done_keeps_current: bool = False
 
 
 @dataclass(frozen=True)
@@ -82,6 +85,9 @@ def switch_step(out: ArbiterOutput, state: SwitchState, cfg: SwitchConfig = Swit
                 replace(st, current_id=None, dwell=0, beat_streak=0, off_streak=0))
 
     if goal_s >= cfg.goal_patience:
+        if cfg.done_keeps_current:
+            return Decision("done", state.current_id, f"goal_reached={out.goal_reached:.2f} (keep current)"), replace(
+                st, goal_streak=0)
         return Decision("done", None, f"goal_reached={out.goal_reached:.2f}"), replace(
             st, current_id=None, dwell=0, beat_streak=0, off_streak=0, goal_streak=0)
     if noopt_s >= cfg.no_option_patience:

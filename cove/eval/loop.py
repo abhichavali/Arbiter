@@ -100,6 +100,18 @@ class LoopConfig:
     decompose: bool = False  # oracle Q-hat at every option start (needs a Foresight)
     decompose_max: int = 12  # per episode
     good_thresh: float = 0.5
+    # DIAGNOSTIC (never for reported method results): where goal_reached comes from. "method" (default),
+    # "privileged" (true subgoal checkpoint), or "remote:host:port" (a served Arbiter's goal_reached head).
+    goal_source: str = "method"
+    # MockPlanner subgoal stage: "arbiter" (advances only on the controller's goal_reached -> "done" refresh) or
+    # "tracked" (= data collection: at each planner refresh the stage is the task's current checkpoint level; a
+    # stand-in for the VLM planner judging subgoal completion from frames at ~1 Hz, same for every method).
+    planner_stage: str = "arbiter"
+    # DAgger: write the visited states (snapshot + perception + last-N frames) into a cove/data root (train split)
+    record_root: str | None = None
+    record_every_ticks: int = 3
+    record_every_ticks_disturbed: int = 1
+    record_disturbed_window_ticks: int = 10
 
 
 @dataclass
@@ -314,6 +326,12 @@ def run_batch(sim: SimBackend, library: SkillLibrary, episodes: Sequence[EvalEpi
         ft = ctx.task.format(descriptions(sim, e))
         subgoals = [s.text for s in ft.subgoals]
         planner = pfac(library, ctx, ft.goal, subgoals, vocab, ep.seed, mode, cfg.target_options)
+        if hasattr(planner, "set_descriptions"):
+            planner.set_descriptions(descriptions(sim, e))
+        if cfg.planner_stage == "tracked" and isinstance(planner, MockPlanner):
+            holder = [0]
+            planner.stage_fn = lambda req, h=holder: h[0]
+            planner._cove_stage_holder = holder
         ph = PlannerHandle(planner, cfg, ft.goal, library.cards(), guard)
         envs.append(_Env(ep, ctx, ft.goal, subgoals, ph, method.make_arbiter(e, ep), Switcher(cfg.switch),
                          deque(maxlen=cfg.n_frames), list(ep.disturbances)))
@@ -346,9 +364,17 @@ def run_batch(sim: SimBackend, library: SkillLibrary, episodes: Sequence[EvalEpi
                 if cfg.corruption is not None:
                     f = corrupt(f, cfg.corruption[0], int(cfg.corruption[1]), seed=envs[e].spec.seed * 7919 + t)
                 envs[e].frames.append(f)
+        # ---- DAgger state recording (visited states of the acting policy) ----
+        if cfg.record_root and t % cfg.arbiter_every == 0:
+            _record_states(timed, envs, active, t, cfg, perc)
         # ---- planner ----
         for e in active:
             env = envs[e]
+            if hasattr(env.planner.p, "running_skill"):  # sonnet_stage judge context (non-privileged text)
+                env.planner.p.running_skill = env.running.skill if env.running is not None else None
+            hold = getattr(env.planner.p, "_cove_stage_holder", None)
+            if hold is not None:
+                hold[0] = int(env.ctx.stage(select(st, [e]), scene)[0])
             if env.planner.update(t, env.frames[-1] if env.frames else None):
                 _on_new_option_set(env, t)
         # ---- arbiter tick ----
@@ -384,6 +410,21 @@ def run_batch(sim: SimBackend, library: SkillLibrary, episodes: Sequence[EvalEpi
             timing["planner_s"].append(p)
     timing["render_ms"] = [x * 1e3 for x in timed.render_s]
     wall = time.perf_counter() - t_wall0
+    if cfg.record_root:
+        import json as _json
+
+        from cove.data.storage import Layout, append_jsonl
+        lay = Layout(cfg.record_root)
+        for k, env in enumerate(envs):
+            if idle0 and k == 0:
+                continue
+            lines = env.__dict__.get("_rec_lines", [])
+            epi = f"dagger-{env.spec.episode_id}"
+            append_jsonl(lay.states_shard("train", 900 + sum(map(ord, method.name)) % 50), lines)
+            append_jsonl(lay.episodes_file("train"), [_json.dumps({
+                "episode_id": epi, "seed": env.spec.seed, "split": "train", "task": env.spec.task,
+                "eval_set": "dagger", "n_states": len(lines), "success": env.success_step is not None,
+                "disturbance": env.disturb[0]["kind"] if env.disturb else None, "method": method.name})])
     out = []
     for k, env in enumerate(envs):
         if idle0 and k == 0:
@@ -537,6 +578,8 @@ def _tick(sim, envs: list[_Env], active: list[int], t: int, tick: int, st, metho
                 t0 = time.perf_counter()
                 outs[e] = envs[e].arbiter.decide(xs[e])
                 walls[e] = (time.perf_counter() - t0) * 1e3
+    if cfg.goal_source != "method" and outs:
+        _override_goal(cfg.goal_source, outs, xs, envs, st, scene)
     for e, out in outs.items():
         env, x = envs[e], xs[e]
         lat = float(out.latency_ms) if out.latency_ms else walls[e]
@@ -566,6 +609,64 @@ def _tick(sim, envs: list[_Env], active: list[int], t: int, tick: int, st, metho
             rec["oracle_q"] = _oracle_q(decomposer, sim, env, e, x, t, perc, method, out)
             env.n_decomp += 1
         env.ticks.append(rec)
+
+
+def _record_states(sim, envs: list, active: list[int], t: int, cfg: LoopConfig, perc) -> None:
+    from cove.data.collect import write_state
+    from cove.data.storage import state_line
+
+    tick = t // cfg.arbiter_every
+    for e in active:
+        env = envs[e]
+        if not env.frames or env.ended:
+            continue
+        last_d = max((d["step"] for d in env.disturb), default=None)
+        disturbed = last_d is not None and (t - last_d) <= cfg.record_disturbed_window_ticks * cfg.arbiter_every
+        # goal_reached positives: dense window after each checkpoint (stage level increase)
+        prev = env.__dict__.get("_rec_prev_level", 0.0)
+        if env.level > prev + 1e-9:
+            env.__dict__["_rec_level_t"] = t
+        env.__dict__["_rec_prev_level"] = env.level
+        lt = env.__dict__.get("_rec_level_t")
+        after_cp = lt is not None and (t - lt) <= cfg.record_disturbed_window_ticks * cfg.arbiter_every
+        every = cfg.record_every_ticks_disturbed if (disturbed or after_cp) else cfg.record_every_ticks
+        if tick % max(1, every):
+            continue
+        os_ = env.planner.current
+        cur = env.running
+        epi = f"dagger-{env.spec.episode_id}"
+        rec, meta = write_state(cfg.record_root, sim, e, epi, t, env.goal, os_.subgoal, list(env.frames),
+                                cfg.n_frames, env.spec.task, (os_.checkpoints or [""])[0],
+                                current=(cur.skill, dict(cur.params)) if cur is not None else None,
+                                source="disturbed" if disturbed else "on_policy",
+                                disturbance=(env.disturb[-1]["kind"] if disturbed else None), split="train",
+                                perception=perc, extra={"seed": env.spec.seed, "tick": tick, "dagger": True,
+                                                        "level": env.level})
+        env.__dict__.setdefault("_rec_lines", []).append(state_line(rec, meta))
+
+
+_GOAL_REMOTE: dict[str, Any] = {}
+
+
+def _override_goal(src: str, outs: dict, xs: dict, envs: list, st, scene) -> None:
+    """Diagnostic swap of the goal_reached signal (LoopConfig.goal_source)."""
+    es = list(outs)
+    if src == "privileged":
+        for e in es:
+            cp = _subgoal_cp(envs[e])
+            outs[e].goal_reached = float(safe_check(cp, select(st, [e]), scene)[0]) if cp else 0.0
+        return
+    if src.startswith("remote:"):
+        addr = src.split(":", 1)[1]
+        if addr not in _GOAL_REMOTE:
+            from .arbiter_server import RemoteArbiter
+
+            _GOAL_REMOTE[addr] = RemoteArbiter(addr, "goal_source")
+        res = _GOAL_REMOTE[addr].decide_batch([xs[e] for e in es])
+        for e, r in zip(es, res):
+            outs[e].goal_reached = float(r.goal_reached)
+        return
+    raise ValueError(f"unknown goal_source {src!r}")
 
 
 def _oracle_q(decomposer, sim, env: _Env, e: int, x: ArbiterInput, t: int, perc, method, out) -> list[float]:
@@ -654,7 +755,8 @@ def _result(env: _Env, method: MethodRuntime, cfg: LoopConfig, timing: dict, wal
         "option_set_size": float(np.mean(env.n_options)) if env.n_options else None,
         "arbiter_ms": _summ(env.arb_ms),
     }
-    trace = {"episode_id": sp.episode_id, "method": method.name, "goal": env.goal, "loop_cfg": to_jsonable(asdict(cfg)),
+    trace = {"episode_id": sp.episode_id, "method": method.name, "goal": env.goal,
+             "stage_judge": getattr(env.planner.p, "history", None), "loop_cfg": to_jsonable(asdict(cfg)),
              "ticks": env.ticks, "option_sets": env.option_sets,
              "disturbances": env.disturb, "timing": {k: _summ(v) for k, v in timing.items()},
              "batch_wall_s": wall, "batch_size": n_batch, "spec": to_jsonable(asdict(sp))}
