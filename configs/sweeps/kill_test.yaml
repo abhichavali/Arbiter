@@ -1,0 +1,25 @@
+# Kill-test tuning sweep (DECISIONS #18). Run ONLY after the kill_test gate reads fail_pending_sweep:
+#   python -m cove.eval.run --exp disturbance_recovery --sweep configs/sweeps/kill_test.yaml --backend isaac \
+#       --data-root $DATA/v1 --set methods.cove_arbiter.checkpoint=$RUNS/arbiter/lora_r16_v1/final
+# Every variant: VALIDATION seeds/labels only, one result JSON each, ranked in sweep_kill_test.json; the best
+# variant is then run ONCE on the test split. Variants that change prompt / model / LoRA / labels retrain the Arbiter.
+gate: kill_test
+experiment: disturbance_recovery
+metric: [paired, "cove_arbiter - greedy_foresight", success, mean]
+maximize: true
+method: cove_arbiter
+final: true
+budget: {max_variants: 12, max_gpu_hours: 10, max_api_usd: 5}   # exceeding either => stop and ask
+variants:
+  - {name: base, set: {}}
+  - {name: frames4, set: {loop.n_frames: 4, arbiter.prompt.n_frames: 4}}
+  - {name: frames1, set: {loop.n_frames: 1, arbiter.prompt.n_frames: 1}}
+  - {name: res384, set: {arbiter.prompt.image_hw: [384, 384]}}
+  - {name: mono, set: {arbiter.prompt.stereo: false}}
+  - {name: k16, set: {loop.target_options: 16, arbiter.prompt.max_options: 16}}
+  - {name: packed, set: {arbiter.model.readout_mode: packed}}
+  - {name: label_success_heavy, set: {label.w_success: 0.6, label.w_chunk: 0.2, label.w_horizon: 0.2}}
+  - {name: lora_r32, set: {arbiter.lora.r: 32, arbiter.lora.alpha: 64}}
+  - {name: lr3e-4, set: {arbiter.train.lr: 3.0e-4}}
+  - {name: margin_low, set: {arbiter.switching.margin: 0.08, arbiter.switching.patience: 2}}
+  - {name: margin_high, set: {arbiter.switching.margin: 0.25}}

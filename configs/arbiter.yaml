@@ -1,0 +1,87 @@
+# Layer 2: COVE-Arbiter-4B. See docs/D3_MINI_NOTES.md for where each number comes from.
+model:
+  repo: vllm-sr/d3-mini
+  revision: df99bf4ca4418bc6908ee68e9b7479af1f3b8800   # pinned commit read on 2026-11-26
+  fallbacks: [vllm-sr/d3-flash, h2oai/h2o-lightning-4b]  # d3-flash: same adapter; H2O needs its own adapter
+  device: cuda:0
+  # Latency gate (p95 <= 80 ms) is met only in packed mode (measured on the 5090, docs/D3_MINI_NOTES.md sec. 4):
+  # per_question is >= 200 ms p50 in every N/res/K tried. per_question stays the zero-shot baseline's mode.
+  readout_mode: packed         # packed (fine-tune; meets the gate) | per_question (faithful, zero-shot)
+  q_mode: sigmoid              # fine-tuned: independent per-option q; zero-shot baseline uses softmax
+  cache_dir: null              # HF cache; on the remote point HF_HOME at the persistent volume
+  # inference only (VLMArbiter / bench): exact fast path (CUDA graphs + batched vision attention + caches)
+  fast: true
+  inference_fp8: none          # none | nodown | all. FP8 frozen-base GEMMs at inference (LoRA trained in BF16).
+                               # Exact BF16 already meets the gate at the prompt below (p95 75 ms with a LoRA).
+                               # nodown: -15..20 ms, max |dp| 0.054 zero-shot / 0.080 with a LoRA. Choose on VAL only.
+  cpu_threads: 8               # torch.set_num_threads in the Arbiter process (default 128 -> p95 jitter)
+
+prompt:
+  # Best measured gate-passing setting that keeps a 2-instant history and up to 16 options (Isaac sharing the GPU):
+  #   packed/terse, N=2 mono 256 px, K<=16, r=16 LoRA attached: p50 70 / p95 75 ms BF16; 53 / 54 ms merged+FP8.
+  # Stereo alternatives: N=2 stereo K<=8 BF16 p95 74 ms; N=2 stereo K<=16 needs merged+FP8 (p95 69 ms).
+  # See docs/D3_MINI_NOTES.md sec. 4.
+  n_frames: 2          # instants; x2 images when stereo
+  stereo: false        # README open question "does stereo help?": stereo costs +64 tokens/instant at 256 px
+  image_hw: [256, 256] # 256x256 -> 64 visual tokens per image (d3 min_pixels = 65536)
+  max_options: 16      # options presented per call (planner curates ~30; current + recovery + escalate always kept)
+  subset_min: 4
+  subset_max: 16
+  include_done_when: true
+  include_option_list_in_noul: true
+  packed_style: terse  # packed only: ~20% fewer text tokens than "full" (529 vs 665 at K=16); fixed before any LoRA is trained
+
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules: ".*language_model.*\\.(q_proj|k_proj|v_proj|o_proj|in_proj_qkv|in_proj_z|out_proj|gate_proj|up_proj|down_proj)$"
+
+train:
+  lr: 1.0e-4
+  affine_lr: 1.0e-2
+  weight_decay: 0.0
+  batch_size: 2          # prompts per micro-batch (x4 rows in per_question mode)
+  grad_accum: 4
+  epochs: 2
+  max_steps: null        # optimizer steps; null = epochs
+  warmup_steps: 20
+  grad_clip: 1.0
+  bf16: true
+  gradient_checkpointing: true
+  seed: 0
+  log_every: 10
+  eval_every: 200
+  keep_checkpoints: 2
+  smoke_steps: 5
+  # Planning rate before a smoke run of the same --out exists (s per example, fwd+bwd, 5090, measured 2026-11-27 with
+  # Isaac sharing the GPU; smoke incl. first-step compile): packed 0.29-0.31 (steady 0.23-0.27), per_question
+  # 0.75-1.33 (steady 0.63-0.68). Overwritten by <out_dir>/smoke.json once a smoke run exists.
+  est_sec_per_example: 0.32               # fallback
+  est_sec_per_example_packed: 0.32
+  est_sec_per_example_per_question: 1.33
+
+loss_weights:
+  choice: 1.0
+  on_track: 0.5
+  goal_reached: 0.5
+  no_option: 0.5
+
+calibration:
+  objective: nll   # nll | brier
+
+switching:
+  margin: 0.15
+  patience: 3
+  min_dwell: 2
+  on_track_threshold: 0.25
+  off_track_patience: 2
+  goal_threshold: 0.8
+  goal_patience: 2
+  no_option_threshold: 0.7
+  no_option_patience: 2
+  min_alt_q: 0.2
+
+gates:
+  latency_p95_ms: 80
+  ece_max: 0.1

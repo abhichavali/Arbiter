@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+runs/
+outputs/
+checkpoints/
+*.npz
+*.pt
+*.safetensors
+.env
+*.egg-info/
+runs_remote/

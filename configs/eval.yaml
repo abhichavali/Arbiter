@@ -1,0 +1,163 @@
+# Evaluation harness (cove/eval). Held-out evaluation only: episode seeds come from the TEST seed
+# ranges of configs/data.yaml (collect.seed_base.test, collect.heldout_seed_base); offline metrics use
+# labels/v<k>/test.jsonl only. Any result produced with backend=mock is stamped "NOT A FINDING" and is
+# refused by `python -m cove.eval.report`.
+
+num_envs: 8                 # episodes run in parallel per batch
+branch_envs: 64             # separate branch sim for greedy foresight / oracle / decomposition
+render_hw: [240, 320]
+planner: mock               # mock | sonnet  (DECISIONS #8: live Sonnet only in evaluation episodes)
+n_boot: 2000
+seed: 0
+data_root: null             # labeled dataset (cove/data layout) for the offline experiments (3, 4)
+label_version: null         # labels/v<k>; null = highest present
+tasks: [put_mug_in_bin, stack_blocks, mug_on_plate, block_to_shelf]
+episodes: {test: 48, test_heldout_layout: 24}
+disturbance_kinds: [none, slip, push, tip, move_target, ee_bump]
+disturbance_magnitude: [0.5, 1.5]
+privileged_skills: null     # null = configs/data.yaml privileged_skills; false = noisy-state students
+
+loop:
+  arbiter_every: 6          # control steps per Arbiter tick (6 = 8.3 Hz, 12 = 4 Hz, 25 = 2 Hz)
+  frame_every: 6            # 8 Hz frames
+  n_frames: 2
+  max_steps: 900            # 18 s
+  post_success_steps: 12
+  planner_mode: sim_time    # sim_time (reproducible) | async (wall clock, latency experiments)
+  planner_period_steps: 75  # 1.5 s
+  planner_latency_steps: 50 # modelled Sonnet latency (~1 s) in sim-time mode
+  planner_latency_mode: fixed   # fixed | measured
+  arbiter_delay_steps: 3    # ~60 ms Arbiter compute -> action delay
+  arbiter_delay_mode: fixed # fixed | measured (ceil(latency_ms / 20 ms))
+  perception: true
+  target_options: 30
+  decompose: true           # oracle Q-hat at option starts (vocabulary / selection / execution)
+  decompose_max: 12
+  good_thresh: 0.5
+
+# Methods (cove/eval/methods.py). checkpoint: LoRA/head dir (train_lora --out .../final).
+methods:
+  cove_arbiter:     {kind: arbiter, model: d3_lora, checkpoint: null}
+  zero_shot_d3:     {kind: arbiter, model: zero_shot_d3}
+  cnn:              {kind: arbiter, model: cnn, checkpoint: null}
+  siglip:           {kind: arbiter, model: siglip, checkpoint: null}
+  greedy_foresight: {kind: greedy_foresight, rollouts: 2, horizon_steps: 60, every_ticks: 1}
+  oracle:           {kind: oracle, rollouts: 4, follow_up_horizon: 150, every_ticks: 2}
+  vlm_only_1hz:     {kind: vlm_only, chooser: auto, period_steps: 50}
+  no_recovery:      {kind: arbiter, model: d3_lora, checkpoint: null, planner_mode: progress_only}
+  random:           {kind: random}
+
+decomposer: {rollouts: 2, follow_up_horizon: 120}   # oracle Q-hat used for error decomposition
+
+experiments:
+  fidelity: {episodes: 4, horizon: 60}
+  disturbance_recovery:
+    methods: [cove_arbiter, greedy_foresight, oracle, vlm_only_1hz, zero_shot_d3, cnn, siglip, no_recovery]
+    reference: cove_arbiter
+  contingency_ablation:
+    method: cove_arbiter
+    modes: [free, progress_only, forced_5050]
+  generalization:
+    method: cove_arbiter
+    offline_methods: [cove_arbiter, zero_shot_d3, cnn]
+    corruption_kinds: [defocus, low_res, motion_blur, noise, jpeg]
+    severities: [1, 3, 5]
+    closed_loop_corruption: {kind: motion_blur, severity: 3}
+  calibration:
+    methods: [cove_arbiter, zero_shot_d3, cnn, siglip]
+    n_bins: 10
+  scaling:
+    method: cove_arbiter
+    checkpoints: {}           # size name -> checkpoint dir (an Arbiter trained on that library)
+    sizes:
+      s5: [reach_above, grasp, place_in, retreat_and_hold, escalate_replan]
+      s8: [reach_above, grasp, lift, carry_above, place_in, regrasp, retreat_and_hold, escalate_replan]
+      s13: null               # full default library
+  seam_gap:
+    evaluated_privileged: false   # evaluate the noisy-state (student) skills; teacher = privileged
+    n_starts: 32
+    perturb: {kind: ee_bump, magnitude: 0.5}
+  latency:
+    method: cove_arbiter
+    rates_hz: [2, 4, 8]
+    arbiter_delay_mode: measured
+    planner_latency_mode: measured
+  abstraction:                # experiment 8 (KEY POINT): skill abstraction level, full pipeline per level
+    levels: [coarse, mid, fine] # cove.skills.levels.LEVELS; mid = current default library
+    methods: [cove_arbiter, greedy_foresight, oracle]
+    reference: cove_arbiter
+    privileged_skills: false    # plan of record: noisy-state scripted skills at every level first
+    data_roots: {}              # level -> dataset root (collect/branch/label run with that level)
+    checkpoints: {}             # level -> Arbiter checkpoint trained on that level's labels
+    delta: 0.1                  # distinguishability margin for "pairs under delta"
+    smoke_train_steps: 3
+    level_stats: full           # full (rolls every LEVEL_CASE on a CPU MockSim; mock-only numbers) | static
+
+level: null                   # default skill abstraction level for every experiment (null = mid)
+
+# Muse Ember on OpenRouter (DECISIONS #21, docs/SKILL_LIBRARY_BUILD.md). Key ONLY from $OPENROUTER_API_KEY
+# (never written to disk / logs); spend goes to the shared API ledger (configs/budget.yaml) at the prices below.
+# Roles (user decision): Ember is the skill AUTHOR (coevolve.author: auto -> Ember when the key is set) and
+# generates fallback reward-population variants; Sonnet 5.5 is the VERIFIER that writes success predicates.
+# `enabled` / `verifier` / `monitor` below only control the optional rollout-judging overseer and the RL
+# monitor (off by default). With Ember as the author the rollout judge is NOT independent: keep verifier off.
+muse:
+  enabled: false
+  model: meta/muse-ember
+  base_url: https://openrouter.ai/api/v1
+  api_key_env: OPENROUTER_API_KEY
+  price_usd_per_mtok: {input: 0.10, output: 0.50}
+  verifier: off               # skill admission: off | add (AND with the Sonnet-written predicate check) | replace
+  monitor: {enabled: false, every_steps: 2000000, max_frames: 8}   # RL training review (frame strip + metrics)
+  max_tokens: 1500
+  temperature: 0.0
+  timeout_s: 60
+  image_max_side: 384
+  jpeg_quality: 80
+  max_images: 8
+
+# Co-evolution skill authoring (cove/coevolve): author writes card/params/reward/init/terminate, never success;
+# the verifier (Sonnet 5.5, fresh context, whitelisted request) writes success. No key -> Sonnet authors in its
+# own context and a separate Sonnet context verifies (flagged "same model, separate context" in reports).
+coevolve:
+  author: auto                # auto (Ember if $OPENROUTER_API_KEY else Sonnet) | ember | sonnet
+  author_max_retries: 2       # bounded re-asks when a draft fails schema / static validation
+  verifier: sonnet            # claude-sonnet-5-5 (configs/planner.yaml pricing), fresh context per skill
+  verifier_max_retries: 2     # bounded re-asks when the success predicate fails validation
+
+gates:
+  method: cove_arbiter
+  fidelity_tol_m: 0.005        # measured <= 2.95 mm on contact-rich replays at 256 envs (DECISIONS #27)
+  latency_p95_ms: 80
+  lora_vs_zero_shot_min_top1_gain: 0.0   # paired CI lower bound must exceed this
+  kill_margin: 0.10                      # cove_arbiter - greedy_foresight task success
+  kill_require_ci: false                 # true: CI lower bound must also exceed the margin
+  ece_max: 0.1
+  ece_questions: [choice, on_track, goal_reached, no_option]
+  corrupted_max_drop: 0.10               # top-1 points, worst kind at severity <= corrupted_max_severity
+  corrupted_max_severity: 3
+
+# --smoke: minutes on CPU (MockSim) / a few GPU-minutes on the remote.
+smoke:
+  num_envs: 2
+  branch_envs: 16
+  render_hw: [48, 64]
+  n_boot: 200
+  episodes: {test: 2, test_heldout_layout: 2}
+  loop: {max_steps: 450, target_options: 12, decompose_max: 2, planner_latency_steps: 0}
+  methods:
+    greedy_foresight: {kind: greedy_foresight, rollouts: 1, horizon_steps: 60, every_ticks: 4}
+    oracle: {kind: oracle, rollouts: 1, follow_up_horizon: 40, every_ticks: 8}
+  decomposer: {rollouts: 1, follow_up_horizon: 30}
+  experiments:
+    fidelity: {episodes: 1, horizon: 30}
+    disturbance_recovery: {methods: [cove_arbiter, greedy_foresight, vlm_only_1hz, random], reference: cove_arbiter}
+    generalization: {severities: [3], corruption_kinds: [noise, jpeg], offline_methods: [cove_arbiter, cnn]}
+    calibration: {methods: [cove_arbiter, cnn]}
+    scaling:
+      sizes:
+        s5: [reach_above, grasp, place_in, retreat_and_hold, escalate_replan]
+        s13: null
+    latency: {rates_hz: [4, 8]}
+    seam_gap: {n_starts: 2, tasks: [put_mug_in_bin]}
+    abstraction: {methods: [cove_arbiter, greedy_foresight], level_stats: static}
