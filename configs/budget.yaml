@@ -1,6 +1,6 @@
 # Cost discipline. Stop and ask the user when a limit is hit.
 api:
-  budget_usd: 40.0        # placeholder, see DECISIONS.md #5
+  budget_usd: 80.0        # user lifted the $40 placeholder on 2026-11-28 (DECISIONS.md #77); 80 is the boss's working limit, ask again before passing it
   warn_fraction: 0.75
   openrouter_budget_usd: 10.0   # user hard limit (2026-11-27) on total OpenRouter spend
   ledger_path: runs/api_ledger.jsonl   # one line per call: model, tokens, usd, latency
