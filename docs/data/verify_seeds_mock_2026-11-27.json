@@ -1,0 +1,3285 @@
+{
+ "backend": "mock",
+ "finding": false,
+ "verifier": "sonnet-verifier",
+ "verifier_model": "claude-sonnet-5-5",
+ "rows": [
+  {
+   "skill": "clear_to",
+   "level": "coarse",
+   "seed_success": "(in(mug_0,{dest}) | ~present(mug_0)) & (in(mug_1,{dest}) | ~present(mug_1)) & (in(block_0,{dest}) | ~present(block_0)) & (in(block_1,{dest}) | ~present(block_1)) & (in(bowl_0,{dest}) | ~present(bowl_0)) & ~holding(any)",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.5833333333333334,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "in(mug_0,{dest}) & in(mug_1,{dest}) & in(block_0,{dest}) & in(block_1,{dest}) & ~holding(any)",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.375
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.5973548149922863,
+      "rationale": "Every loose (non-static) object other than the destination itself (both mugs and both blocks) must end up inside the destination container, and the gripper must not still be holding anything; the starting state fails since objects begin on the counter."
+     }
+    }
+   ],
+   "usd": 0.004614,
+   "source": "sonnet-verifier",
+   "verifier_success": "in(mug_0,{dest}) & in(mug_1,{dest}) & in(block_0,{dest}) & in(block_1,{dest}) & ~holding(any)",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-783ade8571",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:06:42",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-783ade8571"
+   },
+   "spot_check": {
+    "n": 24,
+    "agreement": 0.6666666666666666,
+    "tp": 6,
+    "fp": 0,
+    "fn": 8,
+    "tn": 10,
+    "errors": 0,
+    "disagreements": [
+     {
+      "index": 8,
+      "tag": "mid:clear_to(bin_0)<-reset",
+      "params": {
+       "dest": "bin_0"
+      },
+      "label": true,
+      "predicted": false
+     },
+     {
+      "index": 9,
+      "tag": "mid:clear_to(bin_0)<-reset",
+      "params": {
+       "dest": "bin_0"
+      },
+      "label": true,
+      "predicted": false
+     },
+     {
+      "index": 12,
+      "tag": "mid:clear_to(bin_0)<-reset",
+      "params": {
+       "dest": "bin_0"
+      },
+      "label": true,
+      "predicted": false
+     },
+     {
+      "index": 15,
+      "tag": "mid:clear_to(bin_0)<-reset",
+      "params": {
+       "dest": "bin_0"
+      },
+      "label": true,
+      "predicted": false
+     },
+     {
+      "index": 16,
+      "tag": "end:clear_to(bin_0)<-reset",
+      "params": {
+       "dest": "bin_0"
+      },
+      "label": true,
+      "predicted": false
+     },
+     {
+      "index": 17,
+      "tag": "end:clear_to(bin_0)<-reset",
+      "params": {
+       "dest": "bin_0"
+      },
+      "label": true,
+      "predicted": false
+     },
+     {
+      "index": 20,
+      "tag": "end:clear_to(bin_0)<-reset",
+      "params": {
+       "dest": "bin_0"
+      },
+      "label": true,
+      "predicted": false
+     },
+     {
+      "index": 23,
+      "tag": "end:clear_to(bin_0)<-reset",
+      "params": {
+       "dest": "bin_0"
+      },
+      "label": true,
+      "predicted": false
+     }
+    ]
+   },
+   "status": "disagree"
+  },
+  {
+   "skill": "pick",
+   "level": "coarse",
+   "seed_success": "holding({obj}) & lifted({obj},0.08)",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 48,
+   "label_positive_frac": 0.0,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "holding({obj}) & lifted({obj},0.05)",
+     "errors": [
+      "error:success_unsatisfiable: success holds on 0.00 < 0.05 of 16 reference end states"
+     ],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.035279478004668,
+      "rationale": "Pick means the object is grasped between closed fingers and lifted clear of the counter, which neither the initial state nor doing nothing satisfies."
+     }
+    },
+    {
+     "attempt": 1,
+     "success": "holding({obj}) & lifted({obj},0.02)",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.3125
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 1.8320114910020493,
+      "rationale": "The skill must grasp the object and lift it clear of the counter; the earlier 0.05 m threshold was never met in the reference end states, so a lower 0.02 m clearance is used while still excluding the do-nothing case."
+     }
+    }
+   ],
+   "usd": 0.008407999999999999,
+   "source": "sonnet-verifier",
+   "verifier_success": "holding({obj}) & lifted({obj},0.02)",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-af1bf1403a",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:07:07",
+    "note": "sonnet-verifier; attempt 1; independent model",
+    "context": "ctx-af1bf1403a"
+   },
+   "spot_check": {
+    "n": 48,
+    "agreement": 0.7708333333333334,
+    "tp": 0,
+    "fp": 11,
+    "fn": 0,
+    "tn": 37,
+    "errors": 0,
+    "disagreements": [
+     {
+      "index": 16,
+      "tag": "end:pick(mug_0)<-reset",
+      "params": {
+       "obj": "mug_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 18,
+      "tag": "end:pick(mug_0)<-reset",
+      "params": {
+       "obj": "mug_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 19,
+      "tag": "end:pick(mug_0)<-reset",
+      "params": {
+       "obj": "mug_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 20,
+      "tag": "end:pick(mug_0)<-reset",
+      "params": {
+       "obj": "mug_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 21,
+      "tag": "end:pick(mug_0)<-reset",
+      "params": {
+       "obj": "mug_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 22,
+      "tag": "end:pick(mug_0)<-reset",
+      "params": {
+       "obj": "mug_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 23,
+      "tag": "end:pick(mug_0)<-reset",
+      "params": {
+       "obj": "mug_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 41,
+      "tag": "end:pick(block_0)<-reset",
+      "params": {
+       "obj": "block_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 44,
+      "tag": "end:pick(block_0)<-reset",
+      "params": {
+       "obj": "block_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 45,
+      "tag": "end:pick(block_0)<-reset",
+      "params": {
+       "obj": "block_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 46,
+      "tag": "end:pick(block_0)<-reset",
+      "params": {
+       "obj": "block_0"
+      },
+      "label": false,
+      "predicted": true
+     }
+    ]
+   },
+   "status": "disagree"
+  },
+  {
+   "skill": "pick_and_place",
+   "level": "coarse",
+   "seed_success": "in({obj},{dest}) & ~holding({obj})",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 72,
+   "label_positive_frac": 0.2222222222222222,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "in({obj},{dest}) & ~holding({obj}) & open_gripper()",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.3333333333333333
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.00005485501606,
+      "rationale": "The object must end up inside the destination container or zone and be set down (released, gripper open), so doing nothing from the starting state does not satisfy it."
+     }
+    }
+   ],
+   "usd": 0.0041919999999999995,
+   "source": "sonnet-verifier",
+   "verifier_success": "in({obj},{dest}) & ~holding({obj}) & open_gripper()",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-9dd7321c8d",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:08:07",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-9dd7321c8d"
+   },
+   "spot_check": {
+    "n": 72,
+    "agreement": 1.0,
+    "tp": 16,
+    "fp": 0,
+    "fn": 0,
+    "tn": 56,
+    "errors": 0,
+    "disagreements": []
+   },
+   "status": "agree"
+  },
+  {
+   "skill": "pick_and_stack",
+   "level": "coarse",
+   "seed_success": "on({obj},{base}) & ~holding({obj})",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.2916666666666667,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "on({obj},{base}) & ~holding({obj}) & upright({obj}) & present({obj}) & present({base})",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 1.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.1641455270000733,
+      "rationale": "The object must end up resting on top of the base object, no longer held by the gripper, and still upright, which a skill that did nothing would not satisfy."
+     }
+    }
+   ],
+   "usd": 0.0042959999999999995,
+   "source": "sonnet-verifier",
+   "verifier_success": "on({obj},{base}) & ~holding({obj}) & upright({obj}) & present({obj}) & present({base})",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-cf95dc832f",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:08:25",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-cf95dc832f"
+   },
+   "spot_check": {
+    "n": 24,
+    "agreement": 1.0,
+    "tp": 7,
+    "fp": 0,
+    "fn": 0,
+    "tn": 17,
+    "errors": 0,
+    "disagreements": []
+   },
+   "status": "agree"
+  },
+  {
+   "skill": "push_to",
+   "level": "coarse",
+   "seed_success": "in({obj},{dest}) & ~holding(any)",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.3333333333333333,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "present({obj}) & present({dest}) & in({obj},{dest}) & ~holding({obj}) & ~lifted({obj},0.05) & ~tipped({obj})",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.875
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.282533639052417,
+      "rationale": "Pushing means the object ends inside the destination footprint, resting on the counter (not lifted or held), and not tipped over, which a start state would not satisfy."
+     }
+    }
+   ],
+   "usd": 0.00454,
+   "source": "sonnet-verifier",
+   "verifier_success": "present({obj}) & present({dest}) & in({obj},{dest}) & ~holding({obj}) & ~lifted({obj},0.05) & ~tipped({obj})",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-71d0b46843",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:08:37",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-71d0b46843"
+   },
+   "spot_check": {
+    "n": 24,
+    "agreement": 1.0,
+    "tp": 8,
+    "fp": 0,
+    "fn": 0,
+    "tn": 16,
+    "errors": 0,
+    "disagreements": []
+   },
+   "status": "agree"
+  },
+  {
+   "skill": "re_pick",
+   "level": "coarse",
+   "seed_success": "holding({obj}) & lifted({obj},0.08)",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.0,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "present({obj}) & holding({obj}) & lifted({obj},0.05) & upright({obj}) & ~open_gripper()",
+     "errors": [
+      "error:success_unsatisfiable: success holds on 0.00 < 0.05 of 8 reference end states"
+     ],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.35003053402761,
+      "rationale": "After re-picking, the object must be held between closed fingers and lifted off the counter, which does not hold at the typical start state where the object rests on the counter."
+     }
+    },
+    {
+     "attempt": 1,
+     "success": "holding({obj}) & lifted({obj},0.03)",
+     "errors": [
+      "error:success_unsatisfiable: success holds on 0.00 < 0.05 of 8 reference end states"
+     ],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 4.615559033991303,
+      "rationale": "The skill ends with the object re-grasped and lifted off the counter; I relaxed the earlier lift height of 0.05 and dropped the upright and open_gripper conditions, since those were likely why the predicate was unsatisfiable on the reference end states and the description does not require them."
+     }
+    },
+    {
+     "attempt": 2,
+     "success": "holding({obj}) & lifted({obj},0.02)",
+     "errors": [
+      "error:success_unsatisfiable: success holds on 0.00 < 0.05 of 8 reference end states"
+     ],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 1.862591108016204,
+      "rationale": "The skill ends with the object re-grasped and lifted, so it must be held and raised off the counter; the previous 0.03 threshold was unsatisfiable on reference states, so I lowered it to 0.02 while still excluding the object sitting on the counter."
+     }
+    }
+   ],
+   "usd": 0.013476,
+   "source": "sonnet-verifier",
+   "verifier_success": null,
+   "status": "verifier_failed"
+  },
+  {
+   "skill": "retreat_and_hold",
+   "level": "coarse",
+   "seed_success": "lifted(ee,0.18)",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.6666666666666666,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "lifted(ee,0.15) & ~holding(any)",
+     "errors": [
+      "error:success_unsatisfiable: success holds on 0.00 < 0.05 of 8 reference end states"
+     ],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 5.377312912954949,
+      "rationale": "Retreat means the end effector is raised well above the counter and clear of objects (not carrying anything); the starting pose or doing nothing would not satisfy a 15 cm lift."
+     }
+    },
+    {
+     "attempt": 1,
+     "success": "lifted(ee,0.08) & ~holding(any)",
+     "errors": [
+      "error:success_unsatisfiable: success holds on 0.00 < 0.05 of 8 reference end states"
+     ],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 1.8762235160102136,
+      "rationale": "Retreat means the end effector is raised clear of the counter and clutter without carrying anything; a lower 0.08 m threshold replaces the rejected 0.15 m, which no reference end state reached."
+     }
+    },
+    {
+     "attempt": 2,
+     "success": "lifted(ee,0.05) & ~holding(any)",
+     "errors": [
+      "error:success_unsatisfiable: success holds on 0.00 < 0.05 of 8 reference end states"
+     ],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.743483975995332,
+      "rationale": "The previous predicate asked for a lift of 0.08 m, which no reference end state reached, so I lowered the threshold to 0.05 m. The gripper must still be raised clear of the counter and not carrying anything, and the starting pose will not satisfy this unless the arm is already lifted."
+     }
+    }
+   ],
+   "usd": 0.012853999999999999,
+   "source": "sonnet-verifier",
+   "verifier_success": null,
+   "status": "verifier_failed"
+  },
+  {
+   "skill": "upright",
+   "level": "coarse",
+   "seed_success": "upright({obj}) & ~holding({obj})",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.625,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "upright({obj}) & ~tipped({obj}) & ~holding({obj}) & ~lifted({obj},0.03)",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 1.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 1.9531948899966665,
+      "rationale": "The object must end upright (not tipped), released and resting on the counter or a surface rather than held in the air, which a tipped starting state would not satisfy."
+     }
+    }
+   ],
+   "usd": 0.00426,
+   "source": "sonnet-verifier",
+   "verifier_success": "upright({obj}) & ~tipped({obj}) & ~holding({obj}) & ~lifted({obj},0.03)",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-3c98a884de",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:09:23",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-3c98a884de"
+   },
+   "spot_check": {
+    "n": 24,
+    "agreement": 1.0,
+    "tp": 15,
+    "fp": 0,
+    "fn": 0,
+    "tn": 9,
+    "errors": 0,
+    "disagreements": []
+   },
+   "status": "agree"
+  },
+  {
+   "skill": "back_off",
+   "level": "mid",
+   "seed_success": "~near(ee,{obj},0.12) & ~holding({obj})",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.6666666666666666,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "~near(ee,{obj},0.05) & lifted(ee,0.05) & ~holding(any) & present({obj})",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 1.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.2192554329521954,
+      "rationale": "After backing off, the gripper must be raised clear of the counter and at least 5 cm from the object, with nothing grasped; the object must still be in the episode."
+     }
+    }
+   ],
+   "usd": 0.0042439999999999995,
+   "source": "sonnet-verifier",
+   "verifier_success": "~near(ee,{obj},0.05) & lifted(ee,0.05) & ~holding(any) & present({obj})",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-5411886dc0",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:09:28",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-5411886dc0"
+   },
+   "spot_check": {
+    "n": 24,
+    "agreement": 1.0,
+    "tp": 16,
+    "fp": 0,
+    "fn": 0,
+    "tn": 8,
+    "errors": 0,
+    "disagreements": []
+   },
+   "status": "agree"
+  },
+  {
+   "skill": "carry_above",
+   "level": "mid",
+   "seed_success": "holding({obj}) & above({obj},{dest},0.01)",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 72,
+   "label_positive_frac": 0.6666666666666666,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "holding({obj}) & above({obj},{dest},0.02) & near({obj},{dest},0.35) & lifted({obj},0.05)",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 1.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 3.254294445971027,
+      "rationale": "The object must still be held, hovering above the destination's footprint with a small clearance, close to it, and lifted off the counter (not yet released or placed)."
+     }
+    }
+   ],
+   "usd": 0.004382,
+   "source": "sonnet-verifier",
+   "verifier_success": "holding({obj}) & above({obj},{dest},0.02) & near({obj},{dest},0.35) & lifted({obj},0.05)",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-8586de8a41",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:09:51",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-8586de8a41"
+   },
+   "spot_check": {
+    "n": 72,
+    "agreement": 1.0,
+    "tp": 48,
+    "fp": 0,
+    "fn": 0,
+    "tn": 24,
+    "errors": 0,
+    "disagreements": []
+   },
+   "status": "agree"
+  },
+  {
+   "skill": "grasp",
+   "level": "mid",
+   "seed_success": "holding({obj}) & lifted({obj},0.015)",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 96,
+   "label_positive_frac": 0.6666666666666666,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "holding({obj}) & lifted({obj},0.02) & ~tipped({obj})",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 1.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 1.635356310987845,
+      "rationale": "The skill grasps the object and lifts it a little, so the object must be held between closed fingers and raised slightly off the counter without being tipped over."
+     }
+    }
+   ],
+   "usd": 0.004108,
+   "source": "sonnet-verifier",
+   "verifier_success": "holding({obj}) & lifted({obj},0.02) & ~tipped({obj})",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-09f9b1376c",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:10:14",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-09f9b1376c"
+   },
+   "spot_check": {
+    "n": 96,
+    "agreement": 1.0,
+    "tp": 64,
+    "fp": 0,
+    "fn": 0,
+    "tn": 32,
+    "errors": 0,
+    "disagreements": []
+   },
+   "status": "agree"
+  },
+  {
+   "skill": "lift",
+   "level": "mid",
+   "seed_success": "holding({obj}) & lifted({obj},0.08)",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 72,
+   "label_positive_frac": 0.6666666666666666,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "holding({obj}) & lifted({obj},{height})",
+     "errors": [
+      "error:success_unsatisfiable: success holds on 0.00 < 0.05 of 24 reference end states"
+     ],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 1.70820645801723,
+      "rationale": "After lifting, the object must still be held in the gripper and its bottom must be at least the requested height above the counter, which is false at the start where the object rests on its support."
+     }
+    },
+    {
+     "attempt": 1,
+     "success": "holding({obj}) & lifted({obj},{height}-0.03)",
+     "errors": [
+      "error:bad_predicate: success: expected , at token 10 in 'holding(ee) & lifted(ee,0.1-0.03)', got ('num', '-0.03')"
+     ],
+     "stats": {},
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.0651729019591585,
+      "rationale": "The lift skill should leave the object held and with its bottom at about the requested height above the counter; a small 3 cm tolerance is allowed because the previous exact-height check was unsatisfiable on every reference end state."
+     }
+    },
+    {
+     "attempt": 2,
+     "success": "holding({obj}) & lifted({obj},{height})",
+     "errors": [
+      "error:success_unsatisfiable: success holds on 0.00 < 0.05 of 24 reference end states"
+     ],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 1.8058289060136303,
+      "rationale": "The object must still be held in the closed gripper and its bottom must be at least the requested height above the counter, using the param directly because arithmetic is not allowed in the DSL."
+     }
+    }
+   ],
+   "usd": 0.012969999999999999,
+   "source": "sonnet-verifier",
+   "verifier_success": null,
+   "status": "verifier_failed"
+  },
+  {
+   "skill": "place_in",
+   "level": "mid",
+   "seed_success": "in({obj},{dest}) & ~holding({obj})",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 96,
+   "label_positive_frac": 0.5833333333333334,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "(in({obj},{dest}) | on({obj},{dest})) & ~holding({obj}) & open_gripper()",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 1.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 5.603544774989132,
+      "rationale": "The object must end up in or on the destination container or zone, and the gripper must have released it and be open."
+     }
+    }
+   ],
+   "usd": 0.004122,
+   "source": "sonnet-verifier",
+   "verifier_success": "(in({obj},{dest}) | on({obj},{dest})) & ~holding({obj}) & open_gripper()",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-85cadbf4c0",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:11:11",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-85cadbf4c0"
+   },
+   "spot_check": {
+    "n": 96,
+    "agreement": 1.0,
+    "tp": 56,
+    "fp": 0,
+    "fn": 0,
+    "tn": 40,
+    "errors": 0,
+    "disagreements": []
+   },
+   "status": "agree"
+  },
+  {
+   "skill": "push_to",
+   "level": "mid",
+   "seed_success": "in({obj},{dest}) & ~holding(any)",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.3333333333333333,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "in({obj},{dest}) & ~holding({obj}) & ~lifted({obj},0.03)",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.875
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 1.8756737589719705,
+      "rationale": "The object ends inside the destination footprint, resting on the counter (pushed, not carried or held), which the starting state would not satisfy."
+     }
+    }
+   ],
+   "usd": 0.00422,
+   "source": "sonnet-verifier",
+   "verifier_success": "in({obj},{dest}) & ~holding({obj}) & ~lifted({obj},0.03)",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-eeb69e88e5",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:11:22",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-eeb69e88e5"
+   },
+   "spot_check": {
+    "n": 24,
+    "agreement": 1.0,
+    "tp": 8,
+    "fp": 0,
+    "fn": 0,
+    "tn": 16,
+    "errors": 0,
+    "disagreements": []
+   },
+   "status": "agree"
+  },
+  {
+   "skill": "reach_above",
+   "level": "mid",
+   "seed_success": "above(ee,{obj},0.02) & open_gripper() & ~holding(any)",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 96,
+   "label_positive_frac": 0.6875,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "open_gripper() & above(ee,{obj},0.02) & near(ee,{obj},{height}+0.08) & ~holding(any)",
+     "errors": [
+      "error:bad_predicate: success: bad token at 51 in 'open_gripper() & above(ee,ee,0.02) & near(ee,ee,0.1+0.08) & ~holding(any)'"
+     ],
+     "stats": {},
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.1470090309740044,
+      "rationale": "The gripper must be open, hovering over the object's footprint at least 2 cm above its top and within a bounded distance of the commanded hover height, without holding anything or having touched down."
+     }
+    },
+    {
+     "attempt": 1,
+     "success": "open_gripper() & ~holding(any) & above(ee,{obj},0.02) & near(ee,{obj},0.25)",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 1.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 6.198592961998656,
+      "rationale": "The gripper must be open, empty, and hovering over the object's footprint at least 2 cm above its top and close to it, with no arithmetic in the numeric arguments (the earlier predicate was rejected for that)."
+     }
+    }
+   ],
+   "usd": 0.009354,
+   "source": "sonnet-verifier",
+   "verifier_success": "open_gripper() & ~holding(any) & above(ee,{obj},0.02) & near(ee,{obj},0.25)",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-e0191b2d9a",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:11:46",
+    "note": "sonnet-verifier; attempt 1; independent model",
+    "context": "ctx-e0191b2d9a"
+   },
+   "spot_check": {
+    "n": 96,
+    "agreement": 0.9895833333333334,
+    "tp": 65,
+    "fp": 0,
+    "fn": 1,
+    "tn": 30,
+    "errors": 0,
+    "disagreements": [
+     {
+      "index": 3,
+      "tag": "start:reach_above(mug_0)<-reset",
+      "params": {
+       "obj": "mug_0",
+       "height": 0.1
+      },
+      "label": true,
+      "predicted": false
+     }
+    ]
+   },
+   "status": "disagree"
+  },
+  {
+   "skill": "regrasp",
+   "level": "mid",
+   "seed_success": "holding({obj}) & lifted({obj},0.05)",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 72,
+   "label_positive_frac": 0.6944444444444444,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "holding({obj}) & lifted({obj},0.03) & ~tipped({obj})",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.875
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 1.7140433780150488,
+      "rationale": "After regrasping, the object must be held between closed fingers and raised a little above the counter, which doesn't hold in the starting state where the object is dropped on the counter."
+     }
+    }
+   ],
+   "usd": 0.004194,
+   "source": "sonnet-verifier",
+   "verifier_success": "holding({obj}) & lifted({obj},0.03) & ~tipped({obj})",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-05025a2837",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:12:19",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-05025a2837"
+   },
+   "spot_check": {
+    "n": 72,
+    "agreement": 0.9722222222222222,
+    "tp": 48,
+    "fp": 0,
+    "fn": 2,
+    "tn": 22,
+    "errors": 0,
+    "disagreements": [
+     {
+      "index": 8,
+      "tag": "mid:regrasp(mug_0)<-grasp+lift+slip",
+      "params": {
+       "obj": "mug_0"
+      },
+      "label": true,
+      "predicted": false
+     },
+     {
+      "index": 16,
+      "tag": "end:regrasp(mug_0)<-grasp+lift+slip",
+      "params": {
+       "obj": "mug_0"
+      },
+      "label": true,
+      "predicted": false
+     }
+    ]
+   },
+   "status": "disagree"
+  },
+  {
+   "skill": "release",
+   "level": "mid",
+   "seed_success": "~holding(any) & open_gripper()",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 48,
+   "label_positive_frac": 0.6666666666666666,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "open_gripper() & ~holding(any)",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 1.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.366619781998452,
+      "rationale": "Release succeeds when the fingers are open beyond 7 cm and no object is held; the 'move up slightly' part has no parameter or measurable threshold, so it is not demanded beyond this."
+     }
+    }
+   ],
+   "usd": 0.00404,
+   "source": "sonnet-verifier",
+   "verifier_success": "open_gripper() & ~holding(any)",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-b9ba6c0cb1",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:12:29",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-b9ba6c0cb1"
+   },
+   "spot_check": {
+    "n": 48,
+    "agreement": 1.0,
+    "tp": 32,
+    "fp": 0,
+    "fn": 0,
+    "tn": 16,
+    "errors": 0,
+    "disagreements": []
+   },
+   "status": "agree"
+  },
+  {
+   "skill": "retreat_and_hold",
+   "level": "mid",
+   "seed_success": "lifted(ee,0.18)",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 72,
+   "label_positive_frac": 0.8333333333333334,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "lifted(ee,0.15) & ~holding(any)",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.5,
+      "success_at_reference": 0.6666666666666666
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 5.43336999497842,
+      "rationale": "The gripper must end up raised well above the counter, clear of the objects, and not carrying anything; the typical starting pose or doing nothing would not reliably satisfy the lift requirement."
+     }
+    }
+   ],
+   "usd": 0.004068,
+   "source": "sonnet-verifier",
+   "verifier_success": "lifted(ee,0.15) & ~holding(any)",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-45a83733dd",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:12:43",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-45a83733dd"
+   },
+   "spot_check": {
+    "n": 72,
+    "agreement": 0.7361111111111112,
+    "tp": 44,
+    "fp": 3,
+    "fn": 16,
+    "tn": 9,
+    "errors": 0,
+    "disagreements": [
+     {
+      "index": 8,
+      "tag": "mid:retreat_and_hold()<-grasp",
+      "params": {},
+      "label": true,
+      "predicted": false
+     },
+     {
+      "index": 9,
+      "tag": "mid:retreat_and_hold()<-grasp",
+      "params": {},
+      "label": true,
+      "predicted": false
+     },
+     {
+      "index": 10,
+      "tag": "mid:retreat_and_hold()<-grasp",
+      "params": {},
+      "label": true,
+      "predicted": false
+     },
+     {
+      "index": 11,
+      "tag": "mid:retreat_and_hold()<-grasp",
+      "params": {},
+      "label": true,
+      "predicted": false
+     },
+     {
+      "index": 12,
+      "tag": "mid:retreat_and_hold()<-grasp",
+      "params": {},
+      "label": true,
+      "predicted": false
+     },
+     {
+      "index": 13,
+      "tag": "mid:retreat_and_hold()<-grasp",
+      "params": {},
+      "label": true,
+      "predicted": false
+     },
+     {
+      "index": 14,
+      "tag": "mid:retreat_and_hold()<-grasp",
+      "params": {},
+      "label": true,
+      "predicted": false
+     },
+     {
+      "index": 15,
+      "tag": "mid:retreat_and_hold()<-grasp",
+      "params": {},
+      "label": true,
+      "predicted": false
+     },
+     {
+      "index": 16,
+      "tag": "end:retreat_and_hold()<-grasp",
+      "params": {},
+      "label": true,
+      "predicted": false
+     },
+     {
+      "index": 17,
+      "tag": "end:retreat_and_hold()<-grasp",
+      "params": {},
+      "label": true,
+      "predicted": false
+     },
+     {
+      "index": 18,
+      "tag": "end:retreat_and_hold()<-grasp",
+      "params": {},
+      "label": true,
+      "predicted": false
+     },
+     {
+      "index": 19,
+      "tag": "end:retreat_and_hold()<-grasp",
+      "params": {},
+      "label": true,
+      "predicted": false
+     }
+    ]
+   },
+   "status": "disagree"
+  },
+  {
+   "skill": "stack_on",
+   "level": "mid",
+   "seed_success": "on({obj},{base}) & ~holding({obj})",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 48,
+   "label_positive_frac": 0.5,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "on({obj},{base}) & ~holding({obj}) & open_gripper() & upright({obj})",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 1.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 1.9157379980315454,
+      "rationale": "After stacking, the object must rest on top of the base, the gripper must have released it and be open, and the object should not have tipped over."
+     }
+    }
+   ],
+   "usd": 0.0041719999999999995,
+   "source": "sonnet-verifier",
+   "verifier_success": "on({obj},{base}) & ~holding({obj}) & open_gripper() & upright({obj})",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-a81321b390",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:12:58",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-a81321b390"
+   },
+   "spot_check": {
+    "n": 48,
+    "agreement": 1.0,
+    "tp": 24,
+    "fp": 0,
+    "fn": 0,
+    "tn": 24,
+    "errors": 0,
+    "disagreements": []
+   },
+   "status": "agree"
+  },
+  {
+   "skill": "upright",
+   "level": "mid",
+   "seed_success": "upright({obj}) & ~holding({obj})",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.625,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "present({obj}) & upright({obj}) & ~tipped({obj}) & ~holding({obj}) & ~lifted({obj},0.03)",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 1.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 1.7438573560211807,
+      "rationale": "The object must end upright (not tipped), set down on the counter rather than held or in the air, which a tipped starting state would fail."
+     }
+    }
+   ],
+   "usd": 0.0042499999999999994,
+   "source": "sonnet-verifier",
+   "verifier_success": "present({obj}) & upright({obj}) & ~tipped({obj}) & ~holding({obj}) & ~lifted({obj},0.03)",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-e3a7d65035",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:13:07",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-e3a7d65035"
+   },
+   "spot_check": {
+    "n": 24,
+    "agreement": 1.0,
+    "tp": 15,
+    "fp": 0,
+    "fn": 0,
+    "tn": 9,
+    "errors": 0,
+    "disagreements": []
+   },
+   "status": "agree"
+  },
+  {
+   "skill": "align_over",
+   "level": "fine",
+   "seed_success": "above(ee,{obj},0.01)",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 48,
+   "label_positive_frac": 0.5833333333333334,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "above(ee,{obj},0.0) & open_gripper() & ~holding(any)",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.25,
+      "success_at_reference": 1.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.185819423000794,
+      "rationale": "The skill ends with the open gripper horizontally over the object's footprint and at or above its top, without grasping anything; this fails if the arm stays at its start pose away from the object."
+     }
+    }
+   ],
+   "usd": 0.00424,
+   "source": "sonnet-verifier",
+   "verifier_success": "above(ee,{obj},0.0) & open_gripper() & ~holding(any)",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-68bd7bbb4b",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:13:10",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-68bd7bbb4b"
+   },
+   "spot_check": {
+    "n": 48,
+    "agreement": 1.0,
+    "tp": 28,
+    "fp": 0,
+    "fn": 0,
+    "tn": 20,
+    "errors": 0,
+    "disagreements": []
+   },
+   "status": "agree"
+  },
+  {
+   "skill": "close_gripper",
+   "level": "fine",
+   "seed_success": "holding({obj})",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.6666666666666666,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "holding({obj}) & ~open_gripper()",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 1.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.724852532031946,
+      "rationale": "After closing, the named object must be gripped between the closed fingers, which holding() checks, and the gripper must not be open, so doing nothing does not pass."
+     }
+    }
+   ],
+   "usd": 0.00399,
+   "source": "sonnet-verifier",
+   "verifier_success": "holding({obj}) & ~open_gripper()",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-3c90e40b2b",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:13:14",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-3c90e40b2b"
+   },
+   "spot_check": {
+    "n": 24,
+    "agreement": 1.0,
+    "tp": 16,
+    "fp": 0,
+    "fn": 0,
+    "tn": 8,
+    "errors": 0,
+    "disagreements": []
+   },
+   "status": "agree"
+  },
+  {
+   "skill": "descend_to",
+   "level": "fine",
+   "seed_success": "near(ee,{obj},0.015)",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 48,
+   "label_positive_frac": 0.3333333333333333,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "present({obj}) & open_gripper() & near(ee,{obj},0.06) & ~holding(any) & ~lifted(ee,0.15) & ~tipped({obj})",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 1.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.1312902200152166,
+      "rationale": "After descending, the gripper must still be open, close to the object (xy aligned and at grasp height), not yet holding anything, low near the counter, and the object undisturbed."
+     }
+    }
+   ],
+   "usd": 0.004484,
+   "source": "sonnet-verifier",
+   "verifier_success": "present({obj}) & open_gripper() & near(ee,{obj},0.06) & ~holding(any) & ~lifted(ee,0.15) & ~tipped({obj})",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-afdf689604",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:13:19",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-afdf689604"
+   },
+   "spot_check": {
+    "n": 48,
+    "agreement": 0.7083333333333334,
+    "tp": 16,
+    "fp": 14,
+    "fn": 0,
+    "tn": 18,
+    "errors": 0,
+    "disagreements": [
+     {
+      "index": 9,
+      "tag": "mid:descend_to(mug_0)<-hover_above",
+      "params": {
+       "obj": "mug_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 11,
+      "tag": "mid:descend_to(mug_0)<-hover_above",
+      "params": {
+       "obj": "mug_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 12,
+      "tag": "mid:descend_to(mug_0)<-hover_above",
+      "params": {
+       "obj": "mug_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 13,
+      "tag": "mid:descend_to(mug_0)<-hover_above",
+      "params": {
+       "obj": "mug_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 14,
+      "tag": "mid:descend_to(mug_0)<-hover_above",
+      "params": {
+       "obj": "mug_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 15,
+      "tag": "mid:descend_to(mug_0)<-hover_above",
+      "params": {
+       "obj": "mug_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 32,
+      "tag": "mid:descend_to(block_0)<-hover_above",
+      "params": {
+       "obj": "block_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 33,
+      "tag": "mid:descend_to(block_0)<-hover_above",
+      "params": {
+       "obj": "block_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 34,
+      "tag": "mid:descend_to(block_0)<-hover_above",
+      "params": {
+       "obj": "block_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 35,
+      "tag": "mid:descend_to(block_0)<-hover_above",
+      "params": {
+       "obj": "block_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 36,
+      "tag": "mid:descend_to(block_0)<-hover_above",
+      "params": {
+       "obj": "block_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 37,
+      "tag": "mid:descend_to(block_0)<-hover_above",
+      "params": {
+       "obj": "block_0"
+      },
+      "label": false,
+      "predicted": true
+     }
+    ]
+   },
+   "status": "disagree"
+  },
+  {
+   "skill": "let_go",
+   "level": "fine",
+   "seed_success": "~holding({obj}) & open_gripper()",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.6666666666666666,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "open_gripper() & ~holding({obj}) & (on({obj},{dest}) | in({obj},{dest}))",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 1.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.8722912819939665,
+      "rationale": "The gripper must be open and no longer holding the object, and the object must rest on or in the destination, so doing nothing (still holding or object elsewhere) fails."
+     }
+    }
+   ],
+   "usd": 0.004344,
+   "source": "sonnet-verifier",
+   "verifier_success": "open_gripper() & ~holding({obj}) & (on({obj},{dest}) | in({obj},{dest}))",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-2f3d8bb485",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:13:28",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-2f3d8bb485"
+   },
+   "spot_check": {
+    "n": 24,
+    "agreement": 1.0,
+    "tp": 16,
+    "fp": 0,
+    "fn": 0,
+    "tn": 8,
+    "errors": 0,
+    "disagreements": []
+   },
+   "status": "agree"
+  },
+  {
+   "skill": "lower_into",
+   "level": "fine",
+   "seed_success": "on({obj},{dest}) | (in({obj},{dest}) & ~above({obj},{dest},-0.03))",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.0,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "holding({obj}) & (in({obj},{dest}) | on({obj},{dest})) & ~open_gripper()",
+     "errors": [
+      "error:success_unsatisfiable: success holds on 0.00 < 0.05 of 8 reference end states"
+     ],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 1.808313737041317,
+      "rationale": "The object must still be held (not released) while it is positioned inside or on the destination, which fails if the skill does nothing or if the object is merely dropped."
+     }
+    },
+    {
+     "attempt": 1,
+     "success": "holding({obj}) & (in({obj},{dest}) | on({obj},{dest}) | near({obj},{dest},0.12)) & ~open_gripper()",
+     "errors": [
+      "error:success_unsatisfiable: success holds on 0.00 < 0.05 of 8 reference end states"
+     ],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.7392819179804064,
+      "rationale": "The skill lowers the held object into or onto the destination without releasing it, so the gripper must still hold the object and the object must be at, in or on the destination. The earlier predicate required in/on strictly and was never satisfied, so the proximity alternative relaxes it. A start s"
+     }
+    },
+    {
+     "attempt": 2,
+     "success": "holding({obj}) & (in({obj},{dest}) | on({obj},{dest}) | near({obj},{dest},0.15))",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 1.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.182660576014314,
+      "rationale": "The object must still be held (not released) and be lowered into, onto, or very close to the destination; dropping the requirement that the gripper be closed avoids the earlier unsatisfiable conjunction, since holding already implies closed fingers."
+     }
+    }
+   ],
+   "usd": 0.014374,
+   "source": "sonnet-verifier",
+   "verifier_success": "holding({obj}) & (in({obj},{dest}) | on({obj},{dest}) | near({obj},{dest},0.15))",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-6b4a51bfd9",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:13:39",
+    "note": "sonnet-verifier; attempt 2; independent model",
+    "context": "ctx-6b4a51bfd9"
+   },
+   "spot_check": {
+    "n": 24,
+    "agreement": 0.6666666666666666,
+    "tp": 0,
+    "fp": 8,
+    "fn": 0,
+    "tn": 16,
+    "errors": 0,
+    "disagreements": [
+     {
+      "index": 16,
+      "tag": "end:lower_into(mug_0,bin_0)<-grasp+lift+carry_above",
+      "params": {
+       "obj": "mug_0",
+       "dest": "bin_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 17,
+      "tag": "end:lower_into(mug_0,bin_0)<-grasp+lift+carry_above",
+      "params": {
+       "obj": "mug_0",
+       "dest": "bin_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 18,
+      "tag": "end:lower_into(mug_0,bin_0)<-grasp+lift+carry_above",
+      "params": {
+       "obj": "mug_0",
+       "dest": "bin_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 19,
+      "tag": "end:lower_into(mug_0,bin_0)<-grasp+lift+carry_above",
+      "params": {
+       "obj": "mug_0",
+       "dest": "bin_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 20,
+      "tag": "end:lower_into(mug_0,bin_0)<-grasp+lift+carry_above",
+      "params": {
+       "obj": "mug_0",
+       "dest": "bin_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 21,
+      "tag": "end:lower_into(mug_0,bin_0)<-grasp+lift+carry_above",
+      "params": {
+       "obj": "mug_0",
+       "dest": "bin_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 22,
+      "tag": "end:lower_into(mug_0,bin_0)<-grasp+lift+carry_above",
+      "params": {
+       "obj": "mug_0",
+       "dest": "bin_0"
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 23,
+      "tag": "end:lower_into(mug_0,bin_0)<-grasp+lift+carry_above",
+      "params": {
+       "obj": "mug_0",
+       "dest": "bin_0"
+      },
+      "label": false,
+      "predicted": true
+     }
+    ]
+   },
+   "status": "disagree"
+  },
+  {
+   "skill": "lower_onto",
+   "level": "fine",
+   "seed_success": "on({obj},{base})",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.0,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "present({obj}) & present({base}) & holding({obj}) & on({obj},{base})",
+     "errors": [
+      "error:success_unsatisfiable: success holds on 0.00 < 0.05 of 8 reference end states"
+     ],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 1.8312761549605057,
+      "rationale": "The object must still be held (not released) while resting on top of the base object, which excludes doing nothing or dropping it."
+     }
+    },
+    {
+     "attempt": 1,
+     "success": "holding({obj}) & above({obj},{base},0.0) & near({obj},{base},0.25) & ~open_gripper()",
+     "errors": [
+      "error:success_vacuous: success holds on 1.00 > 0.5 of 8 typical init states"
+     ],
+     "stats": {
+      "success_at_init": 1.0,
+      "success_at_reference": 1.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.0891446369932964,
+      "rationale": "The skill lowers the held object onto the base without releasing it, so the object must still be held with the gripper closed and positioned over the base's footprint at or above its top, and close to it; this avoids requiring on(), which cannot hold while the object is still held."
+     }
+    },
+    {
+     "attempt": 2,
+     "success": "holding({obj}) & on({obj},{base}) & ~open_gripper()",
+     "errors": [
+      "error:success_unsatisfiable: success holds on 0.00 < 0.05 of 8 reference end states"
+     ],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 3.697073840012308,
+      "rationale": "The object must still be held (not released) while resting on top of the base object, which is false in typical init states where nothing is held on the base."
+     }
+    }
+   ],
+   "usd": 0.013165999999999999,
+   "source": "sonnet-verifier",
+   "verifier_success": null,
+   "status": "verifier_failed"
+  },
+  {
+   "skill": "move_toward",
+   "level": "fine",
+   "seed_success": "above(ee,{dest},0.0)",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.0,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "holding(any) & lifted(ee,0.05) & ~open_gripper() & ~tipped(any)",
+     "errors": [],
+     "stats": {
+      "success_at_init": NaN,
+      "success_at_reference": NaN
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 3.507989345001988,
+      "rationale": "The skill carries a held object a short step toward {dest} at carrying height, so the final state must still have an object held and lifted off the counter with the gripper closed. Step distance and progress toward the destination cannot be expressed in the DSL, so they are not checked, and a bare s"
+     }
+    }
+   ],
+   "usd": 0.004812,
+   "source": "sonnet-verifier",
+   "verifier_success": "holding(any) & lifted(ee,0.05) & ~open_gripper() & ~tipped(any)",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-6570f549a5",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:13:56",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-6570f549a5"
+   },
+   "spot_check": {
+    "n": 24,
+    "agreement": 0.0,
+    "tp": 0,
+    "fp": 24,
+    "fn": 0,
+    "tn": 0,
+    "errors": 24,
+    "disagreements": [
+     {
+      "index": 0,
+      "tag": "start:move_toward(bin_0)<-grasp+lift",
+      "params": {
+       "dest": "bin_0",
+       "step": 0.1
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 1,
+      "tag": "start:move_toward(bin_0)<-grasp+lift",
+      "params": {
+       "dest": "bin_0",
+       "step": 0.1
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 2,
+      "tag": "start:move_toward(bin_0)<-grasp+lift",
+      "params": {
+       "dest": "bin_0",
+       "step": 0.1
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 3,
+      "tag": "start:move_toward(bin_0)<-grasp+lift",
+      "params": {
+       "dest": "bin_0",
+       "step": 0.1
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 4,
+      "tag": "start:move_toward(bin_0)<-grasp+lift",
+      "params": {
+       "dest": "bin_0",
+       "step": 0.1
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 5,
+      "tag": "start:move_toward(bin_0)<-grasp+lift",
+      "params": {
+       "dest": "bin_0",
+       "step": 0.1
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 6,
+      "tag": "start:move_toward(bin_0)<-grasp+lift",
+      "params": {
+       "dest": "bin_0",
+       "step": 0.1
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 7,
+      "tag": "start:move_toward(bin_0)<-grasp+lift",
+      "params": {
+       "dest": "bin_0",
+       "step": 0.1
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 8,
+      "tag": "mid:move_toward(bin_0)<-grasp+lift",
+      "params": {
+       "dest": "bin_0",
+       "step": 0.1
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 9,
+      "tag": "mid:move_toward(bin_0)<-grasp+lift",
+      "params": {
+       "dest": "bin_0",
+       "step": 0.1
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 10,
+      "tag": "mid:move_toward(bin_0)<-grasp+lift",
+      "params": {
+       "dest": "bin_0",
+       "step": 0.1
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 11,
+      "tag": "mid:move_toward(bin_0)<-grasp+lift",
+      "params": {
+       "dest": "bin_0",
+       "step": 0.1
+      },
+      "label": false,
+      "predicted": true
+     }
+    ]
+   },
+   "status": "disagree"
+  },
+  {
+   "skill": "nudge_x",
+   "level": "fine",
+   "seed_success": "false",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "note": "seed done_when is the constant 'false' (labels are one class)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.0,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "~tipped(any) & ~holding(any) & near(ee,ee,1)",
+     "errors": [],
+     "stats": {
+      "success_at_init": NaN,
+      "success_at_reference": NaN
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 5.704208221985027,
+      "rationale": "The DSL cannot express the hand's displacement along x or compare against its starting pose, so this only weakly checks that nothing was knocked over or grasped; a stronger test needs initial-state references."
+     }
+    }
+   ],
+   "usd": 0.004372,
+   "source": "sonnet-verifier",
+   "verifier_success": "~tipped(any) & ~holding(any) & near(ee,ee,1)",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-402d8ce385",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:14:02",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-402d8ce385"
+   },
+   "spot_check": {
+    "n": 24,
+    "agreement": 0.0,
+    "tp": 0,
+    "fp": 24,
+    "fn": 0,
+    "tn": 0,
+    "errors": 24,
+    "disagreements": [
+     {
+      "index": 0,
+      "tag": "start:nudge_x(-x)<-reset",
+      "params": {
+       "dir": "-x",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 1,
+      "tag": "start:nudge_x(-x)<-reset",
+      "params": {
+       "dir": "-x",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 2,
+      "tag": "start:nudge_x(-x)<-reset",
+      "params": {
+       "dir": "-x",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 3,
+      "tag": "start:nudge_x(-x)<-reset",
+      "params": {
+       "dir": "-x",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 4,
+      "tag": "start:nudge_x(-x)<-reset",
+      "params": {
+       "dir": "-x",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 5,
+      "tag": "start:nudge_x(-x)<-reset",
+      "params": {
+       "dir": "-x",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 6,
+      "tag": "start:nudge_x(-x)<-reset",
+      "params": {
+       "dir": "-x",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 7,
+      "tag": "start:nudge_x(-x)<-reset",
+      "params": {
+       "dir": "-x",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 8,
+      "tag": "mid:nudge_x(-x)<-reset",
+      "params": {
+       "dir": "-x",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 9,
+      "tag": "mid:nudge_x(-x)<-reset",
+      "params": {
+       "dir": "-x",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 10,
+      "tag": "mid:nudge_x(-x)<-reset",
+      "params": {
+       "dir": "-x",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 11,
+      "tag": "mid:nudge_x(-x)<-reset",
+      "params": {
+       "dir": "-x",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     }
+    ]
+   },
+   "status": "disagree"
+  },
+  {
+   "skill": "nudge_y",
+   "level": "fine",
+   "seed_success": "false",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "note": "seed done_when is the constant 'false' (labels are one class)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.0,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "~tipped(any) & ~open_gripper() | open_gripper() | true",
+     "errors": [],
+     "stats": {
+      "success_at_init": NaN,
+      "success_at_reference": NaN
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 1.6560165559640154,
+      "rationale": "The DSL cannot express a relative displacement of the end effector in y, and the final state alone has no reference to the starting position. Since nothing in the DSL can verify the nudge, the predicate is deliberately trivial (true) and only avoids demanding more than the description promises."
+     }
+    }
+   ],
+   "usd": 0.0046099999999999995,
+   "source": "sonnet-verifier",
+   "verifier_success": "~tipped(any) & ~open_gripper() | open_gripper() | true",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-856f038ca5",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:14:04",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-856f038ca5"
+   },
+   "spot_check": {
+    "n": 24,
+    "agreement": 0.0,
+    "tp": 0,
+    "fp": 24,
+    "fn": 0,
+    "tn": 0,
+    "errors": 24,
+    "disagreements": [
+     {
+      "index": 0,
+      "tag": "start:nudge_y(+y)<-reset",
+      "params": {
+       "dir": "+y",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 1,
+      "tag": "start:nudge_y(+y)<-reset",
+      "params": {
+       "dir": "+y",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 2,
+      "tag": "start:nudge_y(+y)<-reset",
+      "params": {
+       "dir": "+y",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 3,
+      "tag": "start:nudge_y(+y)<-reset",
+      "params": {
+       "dir": "+y",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 4,
+      "tag": "start:nudge_y(+y)<-reset",
+      "params": {
+       "dir": "+y",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 5,
+      "tag": "start:nudge_y(+y)<-reset",
+      "params": {
+       "dir": "+y",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 6,
+      "tag": "start:nudge_y(+y)<-reset",
+      "params": {
+       "dir": "+y",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 7,
+      "tag": "start:nudge_y(+y)<-reset",
+      "params": {
+       "dir": "+y",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 8,
+      "tag": "mid:nudge_y(+y)<-reset",
+      "params": {
+       "dir": "+y",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 9,
+      "tag": "mid:nudge_y(+y)<-reset",
+      "params": {
+       "dir": "+y",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 10,
+      "tag": "mid:nudge_y(+y)<-reset",
+      "params": {
+       "dir": "+y",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 11,
+      "tag": "mid:nudge_y(+y)<-reset",
+      "params": {
+       "dir": "+y",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     }
+    ]
+   },
+   "status": "disagree"
+  },
+  {
+   "skill": "nudge_z",
+   "level": "fine",
+   "seed_success": "false",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "note": "seed done_when is the constant 'false' (labels are one class)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.0,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "~tipped(any)",
+     "errors": [],
+     "stats": {
+      "success_at_init": NaN,
+      "success_at_reference": NaN
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.0739207310252823,
+      "rationale": "The DSL has no predicate for relative ee displacement or a direction enum, so the best checkable condition is that the nudge left the scene intact; I cannot encode the start-relative z change precisely."
+     }
+    }
+   ],
+   "usd": 0.004189999999999999,
+   "source": "sonnet-verifier",
+   "verifier_success": "~tipped(any)",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-3876fa200d",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:14:06",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-3876fa200d"
+   },
+   "spot_check": {
+    "n": 24,
+    "agreement": 0.0,
+    "tp": 0,
+    "fp": 24,
+    "fn": 0,
+    "tn": 0,
+    "errors": 24,
+    "disagreements": [
+     {
+      "index": 0,
+      "tag": "start:nudge_z(+z)<-reset",
+      "params": {
+       "dir": "+z",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 1,
+      "tag": "start:nudge_z(+z)<-reset",
+      "params": {
+       "dir": "+z",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 2,
+      "tag": "start:nudge_z(+z)<-reset",
+      "params": {
+       "dir": "+z",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 3,
+      "tag": "start:nudge_z(+z)<-reset",
+      "params": {
+       "dir": "+z",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 4,
+      "tag": "start:nudge_z(+z)<-reset",
+      "params": {
+       "dir": "+z",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 5,
+      "tag": "start:nudge_z(+z)<-reset",
+      "params": {
+       "dir": "+z",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 6,
+      "tag": "start:nudge_z(+z)<-reset",
+      "params": {
+       "dir": "+z",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 7,
+      "tag": "start:nudge_z(+z)<-reset",
+      "params": {
+       "dir": "+z",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 8,
+      "tag": "mid:nudge_z(+z)<-reset",
+      "params": {
+       "dir": "+z",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 9,
+      "tag": "mid:nudge_z(+z)<-reset",
+      "params": {
+       "dir": "+z",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 10,
+      "tag": "mid:nudge_z(+z)<-reset",
+      "params": {
+       "dir": "+z",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     },
+     {
+      "index": 11,
+      "tag": "mid:nudge_z(+z)<-reset",
+      "params": {
+       "dir": "+z",
+       "dist": 0.03
+      },
+      "label": false,
+      "predicted": true
+     }
+    ]
+   },
+   "status": "disagree"
+  },
+  {
+   "skill": "open_gripper",
+   "level": "fine",
+   "seed_success": "open_gripper()",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.3333333333333333,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "open_gripper() & ~holding(any)",
+     "errors": [],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 1.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 1.6500614269752987,
+      "rationale": "The skill opens the gripper fully with nothing in it, so the final state must show finger opening above 7 cm and no object held."
+     }
+    }
+   ],
+   "usd": 0.00379,
+   "source": "sonnet-verifier",
+   "verifier_success": "open_gripper() & ~holding(any)",
+   "verifier_provenance": {
+    "writer": "verifier:claude-sonnet-5-5#ctx-86129410da",
+    "role": "verifier",
+    "model": "claude-sonnet-5-5",
+    "at": "2026-11-27T01:14:09",
+    "note": "sonnet-verifier; attempt 0; independent model",
+    "context": "ctx-86129410da"
+   },
+   "spot_check": {
+    "n": 24,
+    "agreement": 1.0,
+    "tp": 8,
+    "fp": 0,
+    "fn": 0,
+    "tn": 16,
+    "errors": 0,
+    "disagreements": []
+   },
+   "status": "agree"
+  },
+  {
+   "skill": "raise_to",
+   "level": "fine",
+   "seed_success": "lifted(ee,{height})",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.0,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "lifted(ee,{height}-0.03) & ~lifted(ee,{height}+0.05)",
+     "errors": [
+      "error:bad_predicate: success: bad token at 36 in 'lifted(ee,0.1-0.03) & ~lifted(ee,0.1+0.05)'"
+     ],
+     "stats": {},
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.437336380011402,
+      "rationale": "The skill only promises that the hand ends at roughly the requested height above the counter, so the predicate checks that the end effector is within a small band around {height} (at least height-3cm, below height+5cm), which a hand resting at the starting pose would not satisfy for most height valu"
+     }
+    },
+    {
+     "attempt": 1,
+     "success": "lifted(ee,{height}) & near(ee,ee,1)",
+     "errors": [
+      "error:success_unsatisfiable: success holds on 0.00 < 0.05 of 8 reference end states"
+     ],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 1.6022173879900947,
+      "rationale": "The hand must end at or above the requested height over the counter; arithmetic in the template is avoided since it was rejected as a bad token, and the redundant near clause is harmless."
+     }
+    },
+    {
+     "attempt": 2,
+     "success": "lifted(ee,{height})",
+     "errors": [
+      "error:success_unsatisfiable: success holds on 0.00 < 0.05 of 8 reference end states"
+     ],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 1.9944803270045668,
+      "rationale": "The skill only promises the hand ends at least the given height above the counter, so lifted(ee,{height}) captures it without the earlier unsatisfiable near(ee,ee,1) term, and a hand resting at counter level does not satisfy it."
+     }
+    }
+   ],
+   "usd": 0.013338,
+   "source": "sonnet-verifier",
+   "verifier_success": null,
+   "status": "verifier_failed"
+  },
+  {
+   "skill": "retreat_and_hold",
+   "level": "fine",
+   "seed_success": "lifted(ee,0.18)",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.6666666666666666,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "lifted(ee,0.15) & ~holding(any)",
+     "errors": [
+      "error:success_unsatisfiable: success holds on 0.00 < 0.05 of 8 reference end states"
+     ],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.024237270001322,
+      "rationale": "The skill lifts the gripper clear of everything, so the end effector must be well above the counter; it should also not be carrying anything, since retreating means clear of objects, and a start pose that is low or holding something fails."
+     }
+    },
+    {
+     "attempt": 1,
+     "success": "lifted(ee,0.10) & ~holding(any)",
+     "errors": [
+      "error:success_unsatisfiable: success holds on 0.00 < 0.05 of 8 reference end states"
+     ],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 1.587378419993911,
+      "rationale": "Retreat means the gripper is raised well above the counter and is not carrying anything; the earlier 0.15 m threshold was too high for reference end states, so a lower 0.10 m clearance is used while still excluding the do-nothing start pose."
+     }
+    },
+    {
+     "attempt": 2,
+     "success": "lifted(ee,0.05) & ~holding(any)",
+     "errors": [
+      "error:success_unsatisfiable: success holds on 0.00 < 0.05 of 8 reference end states"
+     ],
+     "stats": {
+      "success_at_init": 0.0,
+      "success_at_reference": 0.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.158061563037336,
+      "rationale": "Retreat means the gripper ends raised above the counter and not carrying anything; the earlier 0.10 m threshold was too strict for reference end states, so a lower 0.05 m clearance is used while still excluding the do-nothing start."
+     }
+    }
+   ],
+   "usd": 0.012913999999999998,
+   "source": "sonnet-verifier",
+   "verifier_success": null,
+   "status": "verifier_failed"
+  },
+  {
+   "skill": "yaw_nudge",
+   "level": "fine",
+   "seed_success": "false",
+   "seed_provenance": "hand-written seed, same author: card and done_when (= success) were written by the same previous worker; success NOT independently verified (see python -m cove.coevolve.verify_seeds)",
+   "note": "seed done_when is the constant 'false' (labels are one class)",
+   "n_labeled": 24,
+   "label_positive_frac": 0.0,
+   "attempts": [
+    {
+     "attempt": 0,
+     "success": "true",
+     "errors": [
+      "error:success_vacuous: success holds on 1.00 > 0.5 of 8 typical init states"
+     ],
+     "stats": {
+      "success_at_init": 1.0,
+      "success_at_reference": 1.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 1.6598076319787651,
+      "rationale": "The DSL has no predicate for end-effector yaw angle or rotation direction, so the 15-degree turn (ccw or cw) cannot be checked; the only available predicate is a vacuous 'true'."
+     }
+    },
+    {
+     "attempt": 1,
+     "success": "true",
+     "errors": [
+      "error:success_vacuous: success holds on 1.00 > 0.5 of 8 typical init states"
+     ],
+     "stats": {
+      "success_at_init": 1.0,
+      "success_at_reference": 1.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.3012503309873864,
+      "rationale": "The DSL has no predicate for end-effector yaw angle, so a 15 degree rotation about the vertical axis cannot be tested directly, and I could not construct a non-vacuous predicate; I am retaining a trivial one and flagging this limitation."
+     }
+    },
+    {
+     "attempt": 2,
+     "success": "true",
+     "errors": [
+      "error:success_vacuous: success holds on 1.00 > 0.5 of 8 typical init states"
+     ],
+     "stats": {
+      "success_at_init": 1.0,
+      "success_at_reference": 1.0
+     },
+     "meta": {
+      "ok": true,
+      "error": "",
+      "latency_s": 2.8352034669951536,
+      "rationale": "The DSL has no predicate for the end effector's yaw angle, so a 15 degree rotation about the vertical axis cannot be checked; the best available template is trivially true, though the earlier feedback rejected it as vacuous."
+     }
+    }
+   ],
+   "usd": 0.012615999999999999,
+   "source": "sonnet-verifier",
+   "verifier_success": null,
+   "status": "verifier_failed"
+  }
+ ],
+ "for_boss_adjudication": [
+  {
+   "level": "coarse",
+   "skill": "clear_to",
+   "seed_success": "(in(mug_0,{dest}) | ~present(mug_0)) & (in(mug_1,{dest}) | ~present(mug_1)) & (in(block_0,{dest}) | ~present(block_0)) & (in(block_1,{dest}) | ~present(block_1)) & (in(bowl_0,{dest}) | ~present(bowl_0)) & ~holding(any)",
+   "verifier_success": "in(mug_0,{dest}) & in(mug_1,{dest}) & in(block_0,{dest}) & in(block_1,{dest}) & ~holding(any)",
+   "agreement": 0.6666666666666666,
+   "examples": [
+    {
+     "index": 8,
+     "tag": "mid:clear_to(bin_0)<-reset",
+     "params": {
+      "dest": "bin_0"
+     },
+     "label": true,
+     "predicted": false
+    },
+    {
+     "index": 9,
+     "tag": "mid:clear_to(bin_0)<-reset",
+     "params": {
+      "dest": "bin_0"
+     },
+     "label": true,
+     "predicted": false
+    },
+    {
+     "index": 12,
+     "tag": "mid:clear_to(bin_0)<-reset",
+     "params": {
+      "dest": "bin_0"
+     },
+     "label": true,
+     "predicted": false
+    },
+    {
+     "index": 15,
+     "tag": "mid:clear_to(bin_0)<-reset",
+     "params": {
+      "dest": "bin_0"
+     },
+     "label": true,
+     "predicted": false
+    }
+   ]
+  },
+  {
+   "level": "coarse",
+   "skill": "pick",
+   "seed_success": "holding({obj}) & lifted({obj},0.08)",
+   "verifier_success": "holding({obj}) & lifted({obj},0.02)",
+   "agreement": 0.7708333333333334,
+   "examples": [
+    {
+     "index": 16,
+     "tag": "end:pick(mug_0)<-reset",
+     "params": {
+      "obj": "mug_0"
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 18,
+     "tag": "end:pick(mug_0)<-reset",
+     "params": {
+      "obj": "mug_0"
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 19,
+     "tag": "end:pick(mug_0)<-reset",
+     "params": {
+      "obj": "mug_0"
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 20,
+     "tag": "end:pick(mug_0)<-reset",
+     "params": {
+      "obj": "mug_0"
+     },
+     "label": false,
+     "predicted": true
+    }
+   ]
+  },
+  {
+   "level": "coarse",
+   "skill": "re_pick",
+   "seed_success": "holding({obj}) & lifted({obj},0.08)",
+   "verifier_success": null,
+   "agreement": null,
+   "examples": []
+  },
+  {
+   "level": "coarse",
+   "skill": "retreat_and_hold",
+   "seed_success": "lifted(ee,0.18)",
+   "verifier_success": null,
+   "agreement": null,
+   "examples": []
+  },
+  {
+   "level": "mid",
+   "skill": "lift",
+   "seed_success": "holding({obj}) & lifted({obj},0.08)",
+   "verifier_success": null,
+   "agreement": null,
+   "examples": []
+  },
+  {
+   "level": "mid",
+   "skill": "reach_above",
+   "seed_success": "above(ee,{obj},0.02) & open_gripper() & ~holding(any)",
+   "verifier_success": "open_gripper() & ~holding(any) & above(ee,{obj},0.02) & near(ee,{obj},0.25)",
+   "agreement": 0.9895833333333334,
+   "examples": [
+    {
+     "index": 3,
+     "tag": "start:reach_above(mug_0)<-reset",
+     "params": {
+      "obj": "mug_0",
+      "height": 0.1
+     },
+     "label": true,
+     "predicted": false
+    }
+   ]
+  },
+  {
+   "level": "mid",
+   "skill": "regrasp",
+   "seed_success": "holding({obj}) & lifted({obj},0.05)",
+   "verifier_success": "holding({obj}) & lifted({obj},0.03) & ~tipped({obj})",
+   "agreement": 0.9722222222222222,
+   "examples": [
+    {
+     "index": 8,
+     "tag": "mid:regrasp(mug_0)<-grasp+lift+slip",
+     "params": {
+      "obj": "mug_0"
+     },
+     "label": true,
+     "predicted": false
+    },
+    {
+     "index": 16,
+     "tag": "end:regrasp(mug_0)<-grasp+lift+slip",
+     "params": {
+      "obj": "mug_0"
+     },
+     "label": true,
+     "predicted": false
+    }
+   ]
+  },
+  {
+   "level": "mid",
+   "skill": "retreat_and_hold",
+   "seed_success": "lifted(ee,0.18)",
+   "verifier_success": "lifted(ee,0.15) & ~holding(any)",
+   "agreement": 0.7361111111111112,
+   "examples": [
+    {
+     "index": 8,
+     "tag": "mid:retreat_and_hold()<-grasp",
+     "params": {},
+     "label": true,
+     "predicted": false
+    },
+    {
+     "index": 9,
+     "tag": "mid:retreat_and_hold()<-grasp",
+     "params": {},
+     "label": true,
+     "predicted": false
+    },
+    {
+     "index": 10,
+     "tag": "mid:retreat_and_hold()<-grasp",
+     "params": {},
+     "label": true,
+     "predicted": false
+    },
+    {
+     "index": 11,
+     "tag": "mid:retreat_and_hold()<-grasp",
+     "params": {},
+     "label": true,
+     "predicted": false
+    }
+   ]
+  },
+  {
+   "level": "fine",
+   "skill": "descend_to",
+   "seed_success": "near(ee,{obj},0.015)",
+   "verifier_success": "present({obj}) & open_gripper() & near(ee,{obj},0.06) & ~holding(any) & ~lifted(ee,0.15) & ~tipped({obj})",
+   "agreement": 0.7083333333333334,
+   "examples": [
+    {
+     "index": 9,
+     "tag": "mid:descend_to(mug_0)<-hover_above",
+     "params": {
+      "obj": "mug_0"
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 11,
+     "tag": "mid:descend_to(mug_0)<-hover_above",
+     "params": {
+      "obj": "mug_0"
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 12,
+     "tag": "mid:descend_to(mug_0)<-hover_above",
+     "params": {
+      "obj": "mug_0"
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 13,
+     "tag": "mid:descend_to(mug_0)<-hover_above",
+     "params": {
+      "obj": "mug_0"
+     },
+     "label": false,
+     "predicted": true
+    }
+   ]
+  },
+  {
+   "level": "fine",
+   "skill": "lower_into",
+   "seed_success": "on({obj},{dest}) | (in({obj},{dest}) & ~above({obj},{dest},-0.03))",
+   "verifier_success": "holding({obj}) & (in({obj},{dest}) | on({obj},{dest}) | near({obj},{dest},0.15))",
+   "agreement": 0.6666666666666666,
+   "examples": [
+    {
+     "index": 16,
+     "tag": "end:lower_into(mug_0,bin_0)<-grasp+lift+carry_above",
+     "params": {
+      "obj": "mug_0",
+      "dest": "bin_0"
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 17,
+     "tag": "end:lower_into(mug_0,bin_0)<-grasp+lift+carry_above",
+     "params": {
+      "obj": "mug_0",
+      "dest": "bin_0"
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 18,
+     "tag": "end:lower_into(mug_0,bin_0)<-grasp+lift+carry_above",
+     "params": {
+      "obj": "mug_0",
+      "dest": "bin_0"
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 19,
+     "tag": "end:lower_into(mug_0,bin_0)<-grasp+lift+carry_above",
+     "params": {
+      "obj": "mug_0",
+      "dest": "bin_0"
+     },
+     "label": false,
+     "predicted": true
+    }
+   ]
+  },
+  {
+   "level": "fine",
+   "skill": "lower_onto",
+   "seed_success": "on({obj},{base})",
+   "verifier_success": null,
+   "agreement": null,
+   "examples": []
+  },
+  {
+   "level": "fine",
+   "skill": "move_toward",
+   "seed_success": "above(ee,{dest},0.0)",
+   "verifier_success": "holding(any) & lifted(ee,0.05) & ~open_gripper() & ~tipped(any)",
+   "agreement": 0.0,
+   "examples": [
+    {
+     "index": 0,
+     "tag": "start:move_toward(bin_0)<-grasp+lift",
+     "params": {
+      "dest": "bin_0",
+      "step": 0.1
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 1,
+     "tag": "start:move_toward(bin_0)<-grasp+lift",
+     "params": {
+      "dest": "bin_0",
+      "step": 0.1
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 2,
+     "tag": "start:move_toward(bin_0)<-grasp+lift",
+     "params": {
+      "dest": "bin_0",
+      "step": 0.1
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 3,
+     "tag": "start:move_toward(bin_0)<-grasp+lift",
+     "params": {
+      "dest": "bin_0",
+      "step": 0.1
+     },
+     "label": false,
+     "predicted": true
+    }
+   ]
+  },
+  {
+   "level": "fine",
+   "skill": "nudge_x",
+   "seed_success": "false",
+   "verifier_success": "~tipped(any) & ~holding(any) & near(ee,ee,1)",
+   "agreement": 0.0,
+   "examples": [
+    {
+     "index": 0,
+     "tag": "start:nudge_x(-x)<-reset",
+     "params": {
+      "dir": "-x",
+      "dist": 0.03
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 1,
+     "tag": "start:nudge_x(-x)<-reset",
+     "params": {
+      "dir": "-x",
+      "dist": 0.03
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 2,
+     "tag": "start:nudge_x(-x)<-reset",
+     "params": {
+      "dir": "-x",
+      "dist": 0.03
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 3,
+     "tag": "start:nudge_x(-x)<-reset",
+     "params": {
+      "dir": "-x",
+      "dist": 0.03
+     },
+     "label": false,
+     "predicted": true
+    }
+   ]
+  },
+  {
+   "level": "fine",
+   "skill": "nudge_y",
+   "seed_success": "false",
+   "verifier_success": "~tipped(any) & ~open_gripper() | open_gripper() | true",
+   "agreement": 0.0,
+   "examples": [
+    {
+     "index": 0,
+     "tag": "start:nudge_y(+y)<-reset",
+     "params": {
+      "dir": "+y",
+      "dist": 0.03
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 1,
+     "tag": "start:nudge_y(+y)<-reset",
+     "params": {
+      "dir": "+y",
+      "dist": 0.03
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 2,
+     "tag": "start:nudge_y(+y)<-reset",
+     "params": {
+      "dir": "+y",
+      "dist": 0.03
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 3,
+     "tag": "start:nudge_y(+y)<-reset",
+     "params": {
+      "dir": "+y",
+      "dist": 0.03
+     },
+     "label": false,
+     "predicted": true
+    }
+   ]
+  },
+  {
+   "level": "fine",
+   "skill": "nudge_z",
+   "seed_success": "false",
+   "verifier_success": "~tipped(any)",
+   "agreement": 0.0,
+   "examples": [
+    {
+     "index": 0,
+     "tag": "start:nudge_z(+z)<-reset",
+     "params": {
+      "dir": "+z",
+      "dist": 0.03
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 1,
+     "tag": "start:nudge_z(+z)<-reset",
+     "params": {
+      "dir": "+z",
+      "dist": 0.03
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 2,
+     "tag": "start:nudge_z(+z)<-reset",
+     "params": {
+      "dir": "+z",
+      "dist": 0.03
+     },
+     "label": false,
+     "predicted": true
+    },
+    {
+     "index": 3,
+     "tag": "start:nudge_z(+z)<-reset",
+     "params": {
+      "dir": "+z",
+      "dist": 0.03
+     },
+     "label": false,
+     "predicted": true
+    }
+   ]
+  },
+  {
+   "level": "fine",
+   "skill": "raise_to",
+   "seed_success": "lifted(ee,{height})",
+   "verifier_success": null,
+   "agreement": null,
+   "examples": []
+  },
+  {
+   "level": "fine",
+   "skill": "retreat_and_hold",
+   "seed_success": "lifted(ee,0.18)",
+   "verifier_success": null,
+   "agreement": null,
+   "examples": []
+  },
+  {
+   "level": "fine",
+   "skill": "yaw_nudge",
+   "seed_success": "false",
+   "verifier_success": null,
+   "agreement": null,
+   "examples": []
+  }
+ ],
+ "policy": "nothing is replaced automatically; the boss decides per disagreement",
+ "summary": {
+  "n": 34,
+  "agree": 16,
+  "disagree": 11,
+  "verifier_failed": 7
+ }
+}

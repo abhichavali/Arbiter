@@ -44,6 +44,13 @@ class SwitchConfig:
     no_option_threshold: float = 0.7
     no_option_patience: int = 2
     min_alt_q: float = 0.2  # below this, "off track" escalates instead of switching
+    # False: escalate_replan never wins by argmax (start / margin); escalation only via the no_option rule or
+    # off-track-without-alternative. (Isaac kill test v1: 606 of 800 escalations were "start; best option is
+    # escalate_replan" loops.)
+    escalate_on_argmax: bool = True
+    # True: goal_reached -> "done" only requests a planner refresh; the running chunk and current_id are kept
+    # (False = v1: current_id cleared, the next tick re-starts the argmax).
+    done_keeps_current: bool = False
 
 
 @dataclass(frozen=True)
@@ -78,6 +85,9 @@ def switch_step(out: ArbiterOutput, state: SwitchState, cfg: SwitchConfig = Swit
                 replace(st, current_id=None, dwell=0, beat_streak=0, off_streak=0))
 
     if goal_s >= cfg.goal_patience:
+        if cfg.done_keeps_current:
+            return Decision("done", state.current_id, f"goal_reached={out.goal_reached:.2f} (keep current)"), replace(
+                st, goal_streak=0)
         return Decision("done", None, f"goal_reached={out.goal_reached:.2f}"), replace(
             st, current_id=None, dwell=0, beat_streak=0, off_streak=0, goal_streak=0)
     if noopt_s >= cfg.no_option_patience:
@@ -85,6 +95,9 @@ def switch_step(out: ArbiterOutput, state: SwitchState, cfg: SwitchConfig = Swit
     if len(ids) == 0:
         return escalate("empty option set")
 
+    if not cfg.escalate_on_argmax and esc and len(esc) < len(ids):
+        q = q.copy()
+        q[[i for i, x in enumerate(ids) if x in esc]] = -np.inf
     order = np.argsort(-q, kind="stable")
     best = int(order[0])
     if state.current_id is None or state.current_id not in ids:

@@ -85,15 +85,14 @@ class RemoteForesight:
             if br is None:
                 continue
             q[k] = float(np.mean(br.success)) if self.cfg.score == "success" else q_value(br, lc)
-        no = no_option_value(q, list(skills), lc)
-        for k, s in enumerate(skills):
-            if s == ESCALATE_SKILL:
-                q[k] = no
+        from cove.data.label import finalize_q
+
+        q, no = finalize_q(q, list(skills), lc)
         return q, float(no)
 
 
 def serve(port: int, num_envs: int, level: str | None, privileged: bool | None, host: str = "127.0.0.1",
-          scene: str | None = None) -> int:
+          scene: str | None = None, backend: str = "isaac") -> int:
     from cove.data.backends import make_sim
     from cove.data.cli import load_library
     from cove.data.config import load_config
@@ -106,13 +105,18 @@ def serve(port: int, num_envs: int, level: str | None, privileged: bool | None, 
         data_cfg = dataclasses.replace(data_cfg, privileged_skills=privileged)
     fb = load_library(data_cfg.library, data_cfg.privileged_skills) if level in (None, "mid") else None
     lib = library_for(level, data_cfg.privileged_skills, fallback=fb) if level else fb
-    sim = make_sim("isaac", num_envs, scene or data_cfg.collect.scene, None, cameras=False)
+    kw = {"cameras": False} if backend == "isaac" else {}
+    sim = make_sim(backend, num_envs, scene or data_cfg.collect.scene, None if backend == "isaac" else (32, 32), **kw)
     fss: dict[str, Foresight] = {}
     lis = Listener((host, port), authkey=_authkey())
     print(f"[branch_server] ready on {host}:{port} B={num_envs} level={level or 'mid'} "
           f"privileged_skills={data_cfg.privileged_skills}", flush=True)
-    while True:
-        conn = lis.accept()
+    import threading
+
+    lock = threading.Lock()  # one sim: requests from several clients (methods, decomposer) are serialized
+    stop = threading.Event()
+
+    def handle(conn) -> None:
         try:
             while True:
                 try:
@@ -124,18 +128,19 @@ def serve(port: int, num_envs: int, level: str | None, privileged: bool | None, 
                     break
                 if op == "shutdown":
                     conn.send((True, None))
-                    conn.close()
-                    return 0
+                    stop.set()
+                    break
                 try:
                     if op == "evaluate_many":
                         fc = ForesightConfig(**msg[1])
-                        k = _fc_key(fc)
-                        if k not in fss:
-                            fss[k] = Foresight(sim, lib, data_cfg, fc)
-                        fs = fss[k]
-                        e0, t0 = fs.stats.env_steps, time.perf_counter()
-                        out = fs.evaluate_many(msg[2])
-                        st = {"env_steps": fs.stats.env_steps - e0, "seconds": time.perf_counter() - t0}
+                        with lock:
+                            k = _fc_key(fc)
+                            if k not in fss:
+                                fss[k] = Foresight(sim, lib, data_cfg, fc)
+                            fs = fss[k]
+                            e0, t0 = fs.stats.env_steps, time.perf_counter()
+                            out = fs.evaluate_many(msg[2])
+                            st = {"env_steps": fs.stats.env_steps - e0, "seconds": time.perf_counter() - t0}
                         print(f"[branch_server] {len(msg[2])} states {sum(len(r[3]) for r in msg[2])} options "
                               f"{st['env_steps']} env-steps {st['seconds']:.2f}s "
                               f"({st['env_steps'] / max(st['seconds'], 1e-9):.0f}/s)", flush=True)
@@ -155,6 +160,15 @@ def serve(port: int, num_envs: int, level: str | None, privileged: bool | None, 
             except OSError:
                 pass
 
+    lis._listener._socket.settimeout(1.0)  # noqa: SLF001  (poll for shutdown)
+    while not stop.is_set():
+        try:
+            conn = lis.accept()
+        except (TimeoutError, OSError):
+            continue
+        threading.Thread(target=handle, args=(conn,), daemon=True).start()
+    return 0
+
 
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -163,12 +177,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--num-envs", type=int, default=512)
     ap.add_argument("--level", default=None)
     ap.add_argument("--scene", default=None)
+    ap.add_argument("--backend", default="isaac", help="mock: local pipeline test only")
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--noisy-skills", action="store_true", help="privileged_skills=false (student skills)")
     g.add_argument("--privileged-skills", action="store_true")
     a = ap.parse_args(argv)
     priv = False if a.noisy_skills else (True if a.privileged_skills else None)
-    return serve(a.port, a.num_envs, a.level, priv, a.host, a.scene)
+    return serve(a.port, a.num_envs, a.level, priv, a.host, a.scene, a.backend)
 
 
 if __name__ == "__main__":

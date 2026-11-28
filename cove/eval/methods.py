@@ -46,6 +46,7 @@ class BuildContext:
     ledger: Any = None
     branch_remote: str | None = None  # host:port of cove.eval.branch_server (required on isaac: one sim per process)
     _branch_sim: SimBackend | None = None
+    _stage_judge: Any = None
 
     def foresight(self, fc: ForesightConfig, library: SkillLibrary | None = None, data_cfg: DataConfig | None = None):
         """Foresight (local branch sim) or RemoteForesight (separate Isaac process) for this config."""
@@ -72,6 +73,19 @@ class BuildContext:
 def planner_factory(bc: BuildContext) -> Callable[..., Any]:
     if bc.planner == "mock":
         return mock_planner_factory
+    if bc.planner == "sonnet_stage":  # PRIMARY non-privileged condition: Sonnet judges the stage from frames
+        from .stage_judge import SonnetStagePlanner, StageJudge
+
+        if bc._stage_judge is None:
+            from cove.planner import BudgetLedger
+
+            bc._stage_judge = StageJudge(ledger=bc.ledger or BudgetLedger())
+
+        def sonnet_stage(lib, ctx, goal, subgoals, vocab, seed, mode="free", target_options=30):
+            mock = mock_planner_factory(lib, ctx, goal, subgoals, vocab, seed, mode, target_options)
+            return SonnetStagePlanner(mock, bc._stage_judge, goal, subgoals, ctx)
+
+        return sonnet_stage
 
     def sonnet(lib, ctx, goal, subgoals, vocab, seed, mode="free", target_options=30):
         from cove.planner import BudgetLedger, PlannerConfig, SonnetPlanner
@@ -138,7 +152,9 @@ def build_vlm_arbiter(model: str, spec: dict[str, Any], bc: BuildContext) -> tup
             raise ValueError("d3_lora needs a checkpoint (LoRA dir from train_lora --out .../final)")
         m.load_lora(ckpt)
         threads = ((bc.arbiter_cfg or {}).get("model") or {}).get("cpu_threads")  # 128 default threads -> latency outliers
-        return VLMArbiter(m, pcfg, temps, name="cove_arbiter", cpu_threads=threads), {"trained": True}
+        fast = bool(((bc.arbiter_cfg or {}).get("model") or {}).get("fast", True))
+        return VLMArbiter(m, pcfg, temps, name="cove_arbiter", cpu_threads=threads, fast=fast), {"trained": True,
+                                                                                                "fast": fast}
     if model == "zero_shot_d3":
         from cove.arbiter.baselines import zero_shot_d3_mini
 

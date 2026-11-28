@@ -26,6 +26,8 @@ def main() -> int:
     p.add_argument("--level", default="mid", choices=["coarse", "mid", "fine"])
     p.add_argument("--disturb", default=None, help="kind[:target[:magnitude]] after the prefix")
     p.add_argument("--settle", type=int, default=10)
+    p.add_argument("--set", nargs="*", default=[], help="module.Class.ATTR=python_literal, e.g. "
+                   "cove.skills.scripted.PushTo.ALIGN_YAW='across' (diagnostic variants)")
     p.add_argument("--num_envs", type=int, default=8)
     p.add_argument("--seed", type=int, default=1000)
     p.add_argument("--noisy", action="store_true")
@@ -43,6 +45,14 @@ def main() -> int:
     from cove.envs.scenes import get_scene
 
     launch_app(headless=True, enable_cameras=a.cameras)
+    import ast
+    import importlib
+
+    for kv in a.set:
+        k, v = kv.split("=", 1)
+        mod, cls, attr = k.rsplit(".", 2)
+        setattr(getattr(importlib.import_module(mod), cls), attr, ast.literal_eval(v))
+        print("SET", k, "=", v, flush=True)
     from cove.core.types import Disturbance
     from cove.skills.levels import library_for, prefix_library
     from cove.skills.runner import run_skill

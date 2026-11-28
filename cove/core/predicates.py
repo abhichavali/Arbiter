@@ -30,7 +30,7 @@ from typing import Callable, Sequence
 
 import numpy as np
 
-from cove.core.geometry import aabb_half, grasp_width, up_alignment
+from cove.core.geometry import aabb_half, grasp_width, quat_to_mat, up_alignment
 from cove.core.types import SceneInfo, SimState
 
 EE_HALF = 0.02  # nominal half extent of the hand for footprint tests
@@ -160,13 +160,22 @@ class _Ctx:
     def __init__(self, state: SimState, scene: SceneInfo):
         self.s, self.scene = state, scene
         self.size = np.array([o.size for o in scene.objects], dtype=float)
-        self.half = aabb_half(self.size, state.obj_quat)  # (B, M, 3)
+        self.R = quat_to_mat(state.obj_quat)  # (B, M, 3, 3), shared by half extents and grasp widths
+        self.half = np.einsum("...ij,...j->...i", np.abs(self.R), 0.5 * self.size)  # (B, M, 3) == aabb_half
+        self._gw: np.ndarray | None = None
+        self._idx = {o.name: i for i, o in enumerate(scene.objects)}
+
+    def gw(self) -> np.ndarray:
+        if self._gw is None:
+            self._gw = grasp_width(self.size, self.s.obj_quat, self.R)  # (B, M)
+        return self._gw
 
     def idx(self, name: str) -> int:
-        try:
-            return self.scene.index(name)
-        except KeyError:
-            raise PredicateError(f"unknown object {name!r}") from None
+        i = self._idx.get(name)
+        if i is None:
+            raise PredicateError(f"unknown object {name!r}")
+        return i
+
 
     def box(self, name: str) -> tuple[np.ndarray, np.ndarray]:
         """(centre (B,3), half extents (B,3)); the hand is a small box at the TCP."""
@@ -181,6 +190,20 @@ class _Ctx:
         return self.s.obj_pos[:, self.idx(name), 2] > self.scene.table_z - 0.5
 
 
+_CTX_LAST: list = [None]
+
+
+def _ctx(state: SimState, scene: SceneInfo) -> _Ctx:
+    """_Ctx of the most recent (state, scene) pair, reused while the SAME SimState object is queried again
+    (many predicates are checked against one state per control step). Backends return a fresh SimState
+    per ``state()`` call; never mutate a SimState's arrays in place after querying predicates on it."""
+    c = _CTX_LAST[0]
+    if c is not None and c.s is state and c.scene is scene:
+        return c
+    c = _Ctx(state, scene)
+    _CTX_LAST[0] = c
+    return c
+
 def _holding(c: _Ctx, name: str) -> np.ndarray:
     if name == "any":
         out = np.zeros(len(c.s.ee_pos), dtype=bool)
@@ -190,7 +213,7 @@ def _holding(c: _Ctx, name: str) -> np.ndarray:
         return out
     i = c.idx(name)
     d = c.s.obj_pos[:, i] - c.s.ee_pos
-    gw = grasp_width(c.size[i], c.s.obj_quat[:, i])
+    gw = c.gw()[:, i]
     w = c.s.gripper_width
     return ((w > 0.003) & (w < gw + 0.004) & (np.linalg.norm(d[:, :2], axis=1) < 0.035)
             & (np.abs(d[:, 2]) < c.half[:, i, 2] + 0.01) & c.present(name))
@@ -243,12 +266,12 @@ def _eval(node: tuple, c: _Ctx) -> np.ndarray:
 
 def compile_predicate(expr: str) -> Callable[[SimState, SceneInfo], np.ndarray]:
     ast = parse(expr)
-    return lambda state, scene: _eval(ast, _Ctx(state, scene))
+    return lambda state, scene: _eval(ast, _ctx(state, scene))
 
 
 def check_batch(expr: str, state: SimState, scene: SceneInfo) -> np.ndarray:
     """Evaluate on every env of a batched SimState -> (B,) bool."""
-    return _eval(parse(expr), _Ctx(state, scene))
+    return _eval(parse(expr), _ctx(state, scene))
 
 
 def check(expr: str, state: SimState, scene: SceneInfo, env_id: int = 0) -> bool:
@@ -260,7 +283,7 @@ def task_progress(state: SimState, checkpoints: Sequence[str], scene: SceneInfo)
     """(B,) fraction of checkpoint predicates currently satisfied (0 if none given)."""
     if not checkpoints:
         return np.zeros(len(state.ee_pos))
-    c = _Ctx(state, scene)
+    c = _ctx(state, scene)
     return np.mean([_eval(parse(e), c) for e in checkpoints], axis=0)
 
 

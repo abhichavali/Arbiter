@@ -77,6 +77,10 @@ def rollout_values(br: BranchResult, cfg: LabelConfig, n_stages: int | None = No
     dh = np.asarray(br.progress, dtype=float)
     dc = np.asarray(br.effects.get("chunk_progress", dh), dtype=float)
     t = np.asarray(br.effects.get("t_end", br.steps), dtype=float)
+    if getattr(cfg, "noop_success_credit", 1.0) != 1.0:
+        steps = np.asarray(br.steps, dtype=float)
+        noop = (steps <= getattr(cfg, "noop_steps", 6)) & (dc <= 1e-9)
+        s = np.where(noop, s * cfg.noop_success_credit, s)
     v = (cfg.w_success * s + cfg.w_chunk * np.clip(dc / u, 0, 1)
          + cfg.w_horizon * np.clip(dh / u, 0, 1) * cfg.gamma ** (t / cfg.t_ref))
     v = np.where((dc < -cfg.regress_eps) | (dh < -cfg.regress_eps), 0.0, v)
@@ -91,6 +95,21 @@ def no_option_value(q: np.ndarray, skills: Sequence[str], cfg: LabelConfig) -> f
     vals = [float(v) for v, s in zip(q, skills) if s not in cfg.no_option_exclude]
     m = max(vals) if vals else 0.0
     return _sig((cfg.no_option_thresh - m) / cfg.no_option_temp)
+
+
+def finalize_q(q: np.ndarray, skills: Sequence[str], cfg: LabelConfig) -> tuple[np.ndarray, float]:
+    """Fallback options' q after the branched ones are known: returns (q, no_option). v1: q(escalate) = no_option;
+    v2 (``escalate_q`` / ``retreat_q`` set): fixed small values, no_option stays its own label."""
+    q = np.asarray(q, dtype=np.float32).copy()
+    no = no_option_value(q, skills, cfg)
+    esc = getattr(cfg, "escalate_q", None)
+    ret = getattr(cfg, "retreat_q", None)
+    for k, s in enumerate(skills):
+        if s == ESCALATE_SKILL:
+            q[k] = no if esc is None else esc
+        elif s == SAFE_SKILL and ret is not None:
+            q[k] = ret
+    return q, float(no)
 
 
 def on_track_value(q: np.ndarray, skills: Sequence[str], cur: int | None, cfg: LabelConfig) -> float:
@@ -154,6 +173,8 @@ class Labeler:
             br = res.get(branch_key(s, card.version, p))
             if br is None:
                 self.missing += 1
+                if self.cfg.label.skip_incomplete:
+                    return None
                 continue
             out.append(_Pooled((s, p), q_value(br, self.cfg.label), card_kind(card, (s, p), ctx),
                                (s, params_hash(p)) in scripted))
@@ -175,7 +196,8 @@ class Labeler:
         g = float(ev.get("subgoal_reached", False))
         g = lc.goal_reached_soft * g + (1 - lc.goal_reached_soft) * 0.5
         out = []
-        for _ in range(lc.examples_per_state):
+        n_ex = lc.examples_per_state + (int(getattr(lc, "goal_pos_extra_examples", 0)) if g > 0.5 else 0)
+        for _ in range(n_ex):
             k = int(rng.integers(lc.subset_min, lc.subset_max + 1)) - 2
             chosen: list[_Pooled] = [cur] if (cur is not None and cur in body) else []
             for x in body:
@@ -212,8 +234,7 @@ class Labeler:
         options: list[Option] = [c.to_option(f"o{i:02d}", kind) for i, (c, kind, _, _) in enumerate(items)]
         skills = [o.skill for o in options]
         q = np.array([0.0 if v is None else v for _, _, v, _ in items], dtype=np.float32)
-        no = no_option_value(q, skills, lc)
-        q[[i for i, s in enumerate(skills) if s == ESCALATE_SKILL]] = no
+        q, no = finalize_q(q, skills, lc)
         cur_i = next((i for i, (_, _, _, x) in enumerate(items) if cur is not None and x is cur), None)
         ot = on_track_value(q, skills, cur_i, lc)
         return LabeledExample(

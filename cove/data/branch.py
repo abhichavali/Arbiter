@@ -25,6 +25,7 @@ CLI: ``python -m cove.data.branch --root DATA [--backend mock|isaac] [--smoke]``
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import time
@@ -69,6 +70,14 @@ def _seed(*parts: Any) -> int:
 def param_objects(params: dict[str, Any], names: Iterable[str]) -> set[str]:
     ns = set(names)
     return {v for v in params.values() if isinstance(v, str) and v in ns}
+
+
+def keep_state(rec: StateRecord, bc: Any) -> bool:
+    """Deterministic per-state subsample for branching (``keep_prob`` / ``keep_prob_disturbed``)."""
+    p = float(bc.keep_prob_disturbed if rec.source == "disturbed" else bc.keep_prob)
+    if p >= 1.0:
+        return True
+    return (_seed(rec.state_id, "keep") % 10_000) / 10_000.0 < p
 
 
 # ------------------------------------------------------------------ cache
@@ -121,9 +130,13 @@ def option_pool(library: SkillLibrary, rec: StateRecord, meta: dict[str, Any], e
     out: list[Step] = []
     seen: set[str] = set()
 
+    held_ok = rec.split in tuple(getattr(bc, "held_out_splits", ("test",)))
+
     def add(skill: str, params: dict[str, Any]) -> None:
         if skill == ESCALATE_SKILL or skill not in library:
             return
+        if library.card(skill).held_out and not held_ok:
+            return  # never labeled outside held_out_splits (label.py drops them): do not pay for branching
         if not param_objects(params, [o.name for o in scene_objects]) <= set(present) and params:
             return
         k = f"{skill}|{params_hash(params)}"
@@ -190,6 +203,18 @@ class Brancher:
         p = meta.get("perception_path")
         return load_arrays(self.lay.p(p)) if (p and self.perc is not None) else None
 
+    def _eval_from_state(self, st: Any, k: int, meta: dict[str, Any]) -> dict[str, Any]:
+        ctx = self.ctx(meta["task"])
+        names = [o.name for o in self.scene.objects]
+        sub_cp = meta.get("subgoal_checkpoint") or ""
+        return {"present": [n for n in names if safe_check(f"present({n})", st, self.scene)[k]],
+                "checkpoints": {c: bool(safe_check(c, st, self.scene)[k]) for c in ctx.checkpoints},
+                "progress": float(ctx.progress(st, self.scene)[k]),
+                "subgoal_checkpoint": sub_cp,
+                "subgoal_reached": bool(safe_check(sub_cp, st, self.scene)[k]) if sub_cp else False,
+                "task_success": bool(ctx.success(st, self.scene)[k]),
+                "n_stages": len(ctx.checkpoints)}
+
     def state_eval(self, rec: StateRecord, meta: dict[str, Any], snap: Snapshot | None = None) -> dict[str, Any]:
         """Privileged summary of the stored state (cached): present objects, checkpoint truth, progress."""
         ev = self.cache.eval(rec)
@@ -197,20 +222,30 @@ class Brancher:
             return ev
         snap = snap or self.load_snapshot(rec)
         self.sim.restore(snap, [0])
-        st = select(self.sim.state(), [0])
-        ctx = self.ctx(meta["task"])
-        names = [o.name for o in self.scene.objects]
-        present = [n for n in names if safe_check(f"present({n})", st, self.scene)[0]]
-        sub_cp = meta.get("subgoal_checkpoint") or ""
-        ev = {"present": present,
-              "checkpoints": {c: bool(safe_check(c, st, self.scene)[0]) for c in ctx.checkpoints},
-              "progress": float(ctx.progress(st, self.scene)[0]),
-              "subgoal_checkpoint": sub_cp,
-              "subgoal_reached": bool(safe_check(sub_cp, st, self.scene)[0]) if sub_cp else False,
-              "task_success": bool(ctx.success(st, self.scene)[0]),
-              "n_stages": len(ctx.checkpoints)}
+        ev = self._eval_from_state(self.sim.state(), 0, meta)
         self.cache.put_eval(rec, ev)
         return ev
+
+    def state_evals(self, items: Sequence[tuple[StateRecord, dict[str, Any]]]) -> None:
+        """Compute missing state evals in batches of ``num_envs`` (one restore_many + one state() per batch;
+        a per-state restore costs a full-sim flush substep, ~0.4 s at 2048 envs)."""
+        todo = [(r, m) for r, m in items if self.cache.eval(r) is None]
+        B = self.sim.num_envs
+        rm = getattr(self.sim, "restore_many", None)
+        for i in range(0, len(todo), B):
+            chunk = todo[i:i + B]
+            snaps = [self.load_snapshot(r) for r, _ in chunk]
+            groups = [[k] for k in range(len(chunk))]
+            if callable(rm):
+                rm(snaps, groups)
+            else:
+                for s_, g_ in zip(snaps, groups):
+                    self.sim.restore(s_, g_)
+            st = self.sim.state()
+            for k, (r, m) in enumerate(chunk):
+                self.cache.put_eval(r, self._eval_from_state(st, k, m))
+        if todo:
+            self.log(f"[branch] state evals: {len(todo)} computed")
 
     def pool(self, rec: StateRecord, meta: dict[str, Any], ev: dict[str, Any] | None = None) -> list[Step]:
         ev = ev or self.state_eval(rec, meta)
@@ -227,6 +262,8 @@ class Brancher:
         """Branch every missing (state, option) for the given states; returns counts."""
         jobs: list[_Job] = []
         n_states, n_cached = 0, 0
+        items = list(items)
+        self.state_evals(items)
         for rec, meta in items:
             n_states += 1
             snap = self.load_snapshot(rec)
@@ -251,131 +288,140 @@ class Brancher:
 
     def _run_jobs(self, jobs: list[_Job]) -> None:
         units = [(j, r) for j in jobs for r in range(j.n)]
-        B = self.sim.num_envs
-        for i in range(0, len(units), B):
-            t0 = time.perf_counter()
-            batch = units[i:i + B]
-            steps = self._run_units(batch)
-            fin = []
-            for j in {id(j): j for j, _ in batch}.values():
-                if len(j.outs) == j.n:
-                    fin.append(j)
-                    res = self._result(j)
-                    self.cache.put(j.rec, j.key, res)
-                    self.n_branched += 1
-                    self.branched_keys.append((j.rec.state_id, j.key))
-                    j.outs = []
-            self.tp.add(seconds=time.perf_counter() - t0, branches=len(fin), rollouts=len(batch),
-                        env_steps=steps)
-        if units:
-            self.log(self.tp.line())
+        if not units:
+            return
+        t0 = time.perf_counter()
+        done_jobs: list[_Job] = []
 
-    def _run_units(self, units: list[tuple[_Job, int]]) -> int:
+        def on_unit(j: _Job) -> None:
+            if len(j.outs) == j.n:
+                res = self._result(j)
+                self.cache.put(j.rec, j.key, res)
+                self.n_branched += 1
+                self.branched_keys.append((j.rec.state_id, j.key))
+                j.outs = []
+                done_jobs.append(j)
+
+        def progress(n_done: int, steps: int) -> None:
+            dt = time.perf_counter() - t0
+            self.log(f"[branch] {n_done}/{len(units)} rollouts, {len(done_jobs)} branches, {steps} env-steps "
+                     f"{dt:.0f}s ({steps / max(dt, 1e-9):.0f} env-steps/s, "
+                     f"{n_done / max(dt, 1e-9):.1f} rollouts/s)")
+
+        steps = self._run_units(units, on_unit, progress)
+        self.tp.add(seconds=time.perf_counter() - t0, branches=len(done_jobs), rollouts=len(units), env_steps=steps)
+        self.log(self.tp.line())
+
+    def _run_units(self, units: list[tuple[_Job, int]], on_unit: Callable[[_Job], None] | None = None,
+                   progress: Callable[[int, int], None] | None = None) -> int:
+        """Run rollouts STREAMING through the sim's envs: a slot whose rollout finished (chunk + follow-up)
+        is refilled with the next queued rollout (batched restore of >= ``refill_min`` free slots), so long
+        chunks no longer idle the whole batch. Each rollout's clock starts at its own restore; its outcome is
+        measured the step it finishes. Returns env-steps simulated (B per control step)."""
         sim, bc, B = self.sim, self.cfg.branch, self.sim.num_envs
-        n = len(units)
-        rngs, snaps, groups = [], [], []
-        for k, (j, r) in enumerate(units):
-            rng = np.random.default_rng(_seed(j.rec.state_id, j.key, r))
-            snaps.append(perturb_snapshot(j.snap, rng, bc.dynamics_noise))
-            groups.append([k])
-            if self.perc is not None and j.perc is not None:
-                ps = reseed_perception_state(j.perc, int(rng.integers(2**31))) if bc.perception_reseed else j.perc
-                self.perc.set_state(ps, [k])
-            rngs.append(rng)
-        if n < B:  # fill unused envs with a copy (they idle)
-            snaps.append(units[0][0].snap)
-            groups.append(list(range(n, B)))
-            rngs += [np.random.default_rng(0)] * (B - n)
-        restore_many = getattr(sim, "restore_many", None)
-        if callable(restore_many):  # one sim write (IsaacSim)
-            restore_many(snaps, groups)
-        else:
-            for s, g in zip(snaps, groups):
-                sim.restore(s, g)
-        st0 = sim.state()
-        runner = OptionRunner(sim, self.lib, self.perc, bc.min_chunk_steps, bc.action_noise_std, rngs)
-        runner.set_noise(range(n))
-        by_job: dict[int, list[int]] = defaultdict(list)
-        for k, (j, _) in enumerate(units):
-            by_job[id(j)].append(k)
-        jobs = {id(j): j for j, _ in units}
         names = [o.name for o in self.scene.objects]
         movable = [o.name for o in self.scene.objects if o.graspable and not o.static]
+        queue = list(range(len(units)))[::-1]  # pop() from the end = original order
+        slot_u = np.full(B, -1, dtype=np.int64)  # unit index per env slot
+        phase = np.full(B, 2, dtype=np.int64)  # 0 chunk, 1 follow-up, 2 free
+        start = np.zeros(B, dtype=np.int64)
+        chunk_steps = np.zeros(B, dtype=np.int64)
+        success = np.zeros(B, dtype=bool)
+        follow_left = np.zeros(B, dtype=np.int64)
+        level, t_level = np.zeros(B), np.zeros(B, dtype=np.int64)
         lvl0 = np.zeros(B)
         pre = np.zeros(B, dtype=bool)
-        for jid, ks in by_job.items():
-            j = jobs[jid]
-            sub = select(st0, ks)
-            lvl0[ks] = j.ctx.progress(sub, self.scene)
-            try:
-                pre[ks] = safe_check(format_template(self.lib.card(j.skill).precondition, j.params), sub, self.scene)
-            except KeyError:
-                pre[ks] = False
-            runner.assign(ks, j.skill, j.params)
-        hold_seen = safe_check("holding(any)", st0, self.scene)
-        up0 = up_alignment(st0.obj_quat)
-        phase = np.where(np.arange(B) < n, 0, 2)
-        chunk_steps = np.zeros(B, dtype=int)
-        success = np.zeros(B, dtype=bool)
-        follow_left = np.full(B, bc.follow_up_horizon)
-        level, t_level = lvl0.copy(), np.zeros(B, dtype=int)
+        hold_seen = np.zeros(B, dtype=bool)
+        cap = np.zeros(B, dtype=np.int64)
         chunk_info: dict[int, dict[str, Any]] = {}
-        t = 0
-        hard_cap = max(self.lib.card(j.skill).max_steps for j in jobs.values()) + bc.follow_up_horizon + 10
-        while (phase < 2).any() and t < hard_cap:
-            st = sim.state()
-            idle = [k for k in range(n) if phase[k] == 1 and runner.env_group[k] < 0]
-            if idle:
-                items = []
-                by_task: dict[str, list[int]] = defaultdict(list)
-                for k in idle:
-                    by_task[units[k][0].meta["task"]].append(k)
-                for task, ks in by_task.items():
-                    ch = self.greedy(task).choose(select(st, ks), self.scene)
-                    items += [(k,) + c for k, c in zip(ks, ch) if c is not None]
-                runner.assign_many(items)
-            was = phase.copy()
-            done, timeout, new = runner.step(st)
-            t += 1
-            end = (was == 0) & (done | timeout)
-            in_chunk = was == 0
-            if in_chunk.any():
-                hold_seen[in_chunk] |= safe_check("holding(any)", select(new, np.nonzero(in_chunk)[0]), self.scene)
-            tick = t % ARBITER_EVERY == 0
-            check = np.nonzero((was < 2) & (tick | end))[0]
-            for jid, ks in by_job.items():
-                ks = [k for k in ks if k in set(check)]
-                if not ks:
-                    continue
-                j = jobs[jid]
-                lv = j.ctx.progress(select(new, ks), self.scene)
-                for k, l in zip(ks, lv):
-                    if abs(l - level[k]) > 1e-9:
-                        level[k], t_level[k] = l, t
-            for k in np.nonzero(end)[0]:
-                j = units[k][0]
-                chunk_steps[k], success[k] = t, done[k]
-                chunk_info[k] = self._chunk_end(j, k, new, st0, up0, hold_seen[k], pre[k], names, movable, level[k])
-                phase[k] = 1 if bc.follow_up_horizon > 0 else 2
-                runner.release([k])
-            fol = (was == 1)
-            follow_left[fol] -= 1
-            if fol.any():
-                for jid, ks in by_job.items():
-                    ks = [k for k in ks if fol[k]]
-                    if ks:
-                        okk = jobs[jid].ctx.success(select(new, ks), self.scene)
-                        for k, o in zip(ks, okk):
-                            if o or follow_left[k] <= 0:
-                                phase[k] = 2
-                                runner.release([k])
-        stf = sim.state()
-        for k in range(n):
-            j = units[k][0]
+        rngs = [np.random.default_rng(0) for _ in range(B)]
+        runner = OptionRunner(sim, self.lib, self.perc, bc.min_chunk_steps, bc.action_noise_std, rngs)
+        restore_many = getattr(sim, "restore_many", None)
+        refill_min = max(1, min(B, int(getattr(bc, "refill_min", 0) or max(16, B // 8))))
+        st0: Any = None
+        up0 = None
+        gstep = 0
+        n_done = 0
+        last_log = time.perf_counter()
+
+        def fill(slots: np.ndarray) -> Any:
+            nonlocal st0, up0
+            snaps, groups, ks = [], [], []
+            if B > 1 and self.sim.name == "isaac":
+                # Isaac env slot 0 is NOT used for rollouts: measured 2026-11-27, after earlier replays in the same
+                # process an object restored onto the counter in env 0 (only) can fall through it (fidelity replays:
+                # 1 of 8 copies off by 1.0 m in 71% of replays; envs 1..7 within mm). Root cause in cove/envs/isaac.py
+                # is open; slot 0 just idles on a parked copy.
+                slots = [k for k in slots if int(k) != 0]
+            for k in slots:
+                if not queue:
+                    break
+                ui = queue.pop()
+                j, r = units[ui]
+                rng = np.random.default_rng(_seed(j.rec.state_id, j.key, r))
+                snaps.append(perturb_snapshot(j.snap, rng, bc.dynamics_noise))
+                groups.append([int(k)])
+                if self.perc is not None and j.perc is not None:
+                    ps = reseed_perception_state(j.perc, int(rng.integers(2**31))) if bc.perception_reseed else j.perc
+                    self.perc.set_state(ps, [int(k)])
+                runner.noise_rngs[int(k)] = rng
+                slot_u[k] = ui
+                ks.append(int(k))
+            if not ks:
+                return None
+            if st0 is None and len(ks) < B:  # first fill: park unused envs on a copy (they idle)
+                rest = [k for k in range(B) if k not in set(ks)]
+                snaps.append(units[slot_u[ks[0]]][0].snap)
+                groups.append(rest)
+            if callable(restore_many):  # one sim write (IsaacSim); others keep their state
+                restore_many(snaps, groups)
+            else:
+                for s_, g_ in zip(snaps, groups):
+                    sim.restore(s_, g_)
+            stn = sim.state()
+            ks_a = np.asarray(ks, dtype=np.int64)
+            if st0 is None:
+                st0 = select(stn, np.arange(B))
+                up0 = up_alignment(st0.obj_quat)
+            else:
+                for f in dataclasses.fields(st0):
+                    getattr(st0, f.name)[ks_a] = getattr(stn, f.name)[ks_a]
+                up0[ks_a] = up_alignment(stn.obj_quat[ks_a])
+            hs = safe_check("holding(any)", stn, self.scene)
+            by_job: dict[int, list[int]] = defaultdict(list)
+            for k in ks:
+                by_job[id(units[slot_u[k]][0])].append(k)
+            for ks_j in by_job.values():
+                j = units[slot_u[ks_j[0]]][0]
+                lv = j.ctx.progress(stn, self.scene)[ks_j]
+                lvl0[ks_j] = lv
+                try:
+                    pre[ks_j] = safe_check(format_template(self.lib.card(j.skill).precondition, j.params), stn,
+                                           self.scene)[ks_j]
+                except KeyError:
+                    pre[ks_j] = False
+                runner.assign(ks_j, j.skill, j.params)
+                cap[ks_j] = self.lib.card(j.skill).max_steps + bc.follow_up_horizon + 10
+            level[ks_a], t_level[ks_a] = lvl0[ks_a], 0
+            hold_seen[ks_a] = hs[ks_a]
+            phase[ks_a] = 0
+            start[ks_a] = gstep
+            chunk_steps[ks_a] = 0
+            success[ks_a] = False
+            follow_left[ks_a] = bc.follow_up_horizon
+            for k in ks:
+                chunk_info.pop(k, None)
+            runner.set_noise(ks_a, True)
+            return stn
+
+        def finish(k: int, stf: Any) -> None:
+            nonlocal n_done
+            j = units[slot_u[k]][0]
+            t = int(gstep - start[k])
             if k not in chunk_info:  # hard cap hit inside the chunk
                 chunk_steps[k] = t
                 chunk_info[k] = self._chunk_end(j, k, stf, st0, up0, hold_seen[k], pre[k], names, movable, level[k])
-            lv_end = float(j.ctx.progress(select(stf, [k]), self.scene)[0])
+            lv_end = float(j.ctx.progress(stf, self.scene)[k])
             if abs(lv_end - level[k]) > 1e-9:
                 level[k], t_level[k] = lv_end, t
             ci = chunk_info[k]
@@ -383,9 +429,82 @@ class Brancher:
                            "progress": float(np.clip(lv_end - lvl0[k], -1, 1)),
                            "chunk_progress": float(np.clip(ci["chunk_level"] - lvl0[k], -1, 1)),
                            "t_end": int(t_level[k]), "follow_up_steps": int(t - chunk_steps[k]),
-                           "task_success": bool(j.ctx.success(select(stf, [k]), self.scene)[0]),
+                           "task_success": bool(j.ctx.success(stf, self.scene)[k]),
                            "precondition": bool(pre[k])})
             j.outs[-1]["failure"] = "" if success[k] else ci["failure"]
+            runner.release([k])
+            runner.set_noise([k], False)
+            phase[k] = 2
+            slot_u[k] = -1
+            n_done += 1
+            if on_unit is not None:
+                on_unit(j)
+
+        st = fill(np.arange(B))
+        task_of = np.array([""] * B, dtype=object)
+        while st is not None:
+            busy = phase < 2
+            task_of[busy] = [units[slot_u[k]][0].meta["task"] for k in np.nonzero(busy)[0]]
+            idle = [int(k) for k in np.nonzero((phase == 1) & (runner.env_group < 0))[0]]
+            if idle:
+                items = []
+                by_task: dict[str, list[int]] = defaultdict(list)
+                for k in idle:
+                    by_task[task_of[k]].append(k)
+                for task, ks in by_task.items():
+                    ch = self.greedy(task).choose(select(st, ks), self.scene)
+                    items += [(k,) + c for k, c in zip(ks, ch) if c is not None]
+                runner.assign_many(items)
+            was = phase.copy()
+            done, timeout, new = runner.step(st)
+            st = new
+            gstep += 1
+            tl = gstep - start  # per-slot local time
+            end = (was == 0) & (done | timeout)
+            in_chunk = was == 0
+            if in_chunk.any():
+                hold_seen[in_chunk] |= safe_check("holding(any)", new, self.scene)[in_chunk]
+            chk = (was < 2) & ((tl % ARBITER_EVERY == 0) | end)
+            tasks_now = {task_of[k] for k in np.nonzero(was < 2)[0]}
+            if chk.any():
+                for task in tasks_now:  # progress is a task-level function: one call per task
+                    ks = np.nonzero(chk & (task_of == task))[0]
+                    if not len(ks):
+                        continue
+                    lv = self.ctx(task).progress(new, self.scene)[ks]
+                    moved = np.abs(lv - level[ks]) > 1e-9
+                    level[ks[moved]], t_level[ks[moved]] = lv[moved], tl[ks[moved]]
+            for k in np.nonzero(end)[0]:
+                j = units[slot_u[k]][0]
+                chunk_steps[k], success[k] = tl[k], done[k]
+                chunk_info[int(k)] = self._chunk_end(j, int(k), new, st0, up0, hold_seen[k], pre[k], names, movable,
+                                                     level[k])
+                runner.release([int(k)])
+                if bc.follow_up_horizon > 0:
+                    phase[k] = 1
+                else:
+                    finish(int(k), new)
+            fol = (was == 1) & (phase == 1)
+            follow_left[fol] -= 1
+            if fol.any():
+                for task in tasks_now:
+                    ks = np.nonzero(fol & (task_of == task))[0]
+                    if len(ks):
+                        okk = self.ctx(task).success(new, self.scene)[ks]
+                        for k in ks[okk | (follow_left[ks] <= 0)]:
+                            finish(int(k), new)
+            for k in np.nonzero((phase < 2) & (tl >= cap))[0]:  # per-rollout hard cap
+                finish(int(k), new)
+            free = np.nonzero(phase == 2)[0]
+            if queue and (len(free) >= min(refill_min, len(queue)) or not (phase < 2).any()):
+                stn = fill(free)
+                if stn is not None:
+                    st = stn
+            elif not queue and not (phase < 2).any():
+                break
+            if progress is not None and time.perf_counter() - last_log > 60:
+                progress(n_done, runner.env_steps)
+                last_log = time.perf_counter()
         return runner.env_steps
 
     def _chunk_end(self, j: _Job, k: int, st, st0, up0, hold_seen: bool, pre: bool, names, movable,
@@ -459,7 +578,9 @@ def replay_divergence(sim: SimBackend, snap: Snapshot, actions: np.ndarray, ref:
     """Restore ``snap`` into ``env_ids`` (default: all), replay ``actions`` ((T,7), for global steps
     t0..t0+T-1, other envs idle), re-inject ``events`` (global step, Disturbance) and return the max
     deviation from the recorded trace ``ref`` (keys ee_pos (T,3), obj_pos (T,M,3), grip (T,))."""
-    ids = list(range(sim.num_envs)) if env_ids is None else [int(e) for e in env_ids]
+    if env_ids is None:  # Isaac env 0 is excluded (see Brancher._run_units: slot-0 restore bug)
+        env_ids = list(range(1, sim.num_envs)) if (sim.name == "isaac" and sim.num_envs > 1) else range(sim.num_envs)
+    ids = [int(e) for e in env_ids]
     t0 = snap.step if t0 is None else t0
     sim.restore(snap, ids)
     ev = defaultdict(list)
@@ -523,7 +644,8 @@ def main(argv: Sequence[str] | None = None) -> dict[str, Any]:
     if args.fidelity:
         out = fidelity_check(sim, args.root, horizon=cfg.branch.fidelity_horizon, tol=cfg.branch.fidelity_tol)
     else:
-        items = list(iter_states(args.root, args.split or ("train", "val", "test")))[:args.max_states]
+        items = [x for x in iter_states(args.root, args.split or ("train", "val", "test"))
+                 if keep_state(x[0], cfg.branch)][:args.max_states]
         out = Brancher(sim, lib, cfg, args.root).branch(items)
     print(json.dumps(to_jsonable(out)))
     return out

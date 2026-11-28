@@ -25,6 +25,7 @@ class CollectConfig:
     n_frames: int = 4  # last-N stereo instants stored per state (rendered every ARBITER_EVERY steps)
     render_hw: tuple[int, int] = (240, 320)
     record_every_ticks: int = 2  # subsample Arbiter ticks
+    record_every_ticks_disturbed: int = 0  # >0: record every k-th tick inside the post-disturbance window (oversample recovery)
     record_prob: float = 1.0
     epsilon: float = 0.15  # random option choice at a chunk boundary
     interrupt_prob: float = 0.03  # per Arbiter tick: interrupt the running option
@@ -51,7 +52,12 @@ class BranchConfig:
     pool_objects: str = "all"  # all | task  (which present objects to ground options over)
     pool_distractors: int = 1  # with pool_objects=task: extra random present objects
     max_pool: int = 64
+    held_out_splits: list[str] = field(default_factory=lambda: ["test"])  # branch held-out skills only here
     batch_across_states: bool = True
+    # Branch only a deterministic subset of stored states (hash of state_id): states are cheap to store,
+    # branching is the cost. Disturbed (recovery) states can be kept at a higher rate. Unbranched states get no labels.
+    keep_prob: float = 1.0
+    keep_prob_disturbed: float = 1.0
     fidelity_horizon: int = 60
     fidelity_tol: float = 0.0  # 0 on MockSim; e.g. 1e-3 m on Isaac
 
@@ -65,6 +71,11 @@ class LabelConfig:
     gamma: float = 0.5
     t_ref: float = 200.0
     regress_eps: float = 0.01
+    # A chunk whose done_when already held at its first check (ended after <= noop_steps control steps) with no
+    # stage progress did nothing: its success term is scaled by this (1.0 = old behaviour). Breaks the ties
+    # between real progress options and trivially-done ones (back_off / release / reach_above when already there).
+    noop_success_credit: float = 1.0
+    noop_steps: int = 6
     # on_track
     on_track_margin: float = 0.1
     on_track_abs: float = 0.3
@@ -73,10 +84,16 @@ class LabelConfig:
     no_option_thresh: float = 0.35
     no_option_temp: float = 0.07
     no_option_exclude: list[str] = field(default_factory=lambda: [SAFE_SKILL, ESCALATE_SKILL])
+    # v2 (Isaac kill test v1: 606/800 escalations were "escalate_replan is the argmax" loops): fixed small q for the
+    # fallbacks instead of q(escalate)=no_option / branched q(retreat). None = v1 behaviour.
+    escalate_q: float | None = None
+    retreat_q: float | None = None
     good_thresh: float = 0.5  # options above this are "good" (dropped for explicit no-option examples)
     safe_default_q: float = 0.2  # q for retreat_and_hold when it is not a branched library skill
     # option subsets
+    skip_incomplete: bool = True  # no examples for a state whose option pool is not fully branched
     examples_per_state: int = 2
+    goal_pos_extra_examples: int = 0  # extra option-subset examples for states whose subgoal is already reached
     no_option_example_prob: float = 0.3
     subset_min: int = 4
     subset_max: int = 32

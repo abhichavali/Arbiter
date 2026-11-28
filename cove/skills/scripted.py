@@ -524,6 +524,7 @@ class Grasp(ScriptedSkill):
         "holding({obj}) & lifted({obj},0.015)", 220)
     LIFT_TO: float | None = 0.025  # object-bottom height above the counter after closing
     HOVER = 0.06
+    SEARCH = np.array([0.0, 0.008, -0.008, 0.016, -0.016])  # m along the finger axis, per retry
 
     def _plan(self, c: Ctx) -> None:
         S, ids = self.S, c.ids
@@ -532,13 +533,19 @@ class Grasp(ScriptedSkill):
         yaw = self._grasp_yaw(c, o)
         hover = o["top"] + self.HOVER
         gz = np.maximum(o["p"][:, 2], c.tz + 0.012)
-        dxy = np.linalg.norm(o["p"][:, :2] - c.ee[:, :2], axis=1)
+        # retry search along the finger-closing axis (same offsets as fine.DescendTo): with biased
+        # pose estimates a finger lands on a tight-fit object's rim again and again at the same spot
+        # (measured on IsaacSim, noisy state: 6/32 mug grasps timed out after 3 identical retries)
+        fy = quat_to_mat(down_quat(yaw))[:, :2, 1]
+        sk = self.SEARCH[np.minimum(S["retries"][ids], len(self.SEARCH) - 1)]
+        oxy = o["p"][:, :2] + sk[:, None] * fy
+        dxy = np.linalg.norm(oxy - c.ee[:, :2], axis=1)
         ph = c.phase
         # 0: approach (tight-fit objects, e.g. a 7 cm mug in the 8 cm Franka hand, need a tighter
         # xy alignment before descending, else a finger lands on the rim: measured on IsaacSim)
         m = ph == 0
         tol = np.where(o["gw"] > GRIP_MAX - 0.02, 0.004, 0.008)
-        self._hover_then(c, m, o["p"][:, :2], hover, 1, tol=tol, yaw=yaw, need_open=True,
+        self._hover_then(c, m, oxy, hover, 1, tol=tol, yaw=yaw, need_open=True,
                          low_z=o["top"] + 0.03)
         start_low = m & (dxy < tol) & (c.ee[:, 2] < hover) & (c.ee[:, 2] > o["top"] + 0.005) & \
             (c.w > OPEN_W) & (np.abs(wrap(yaw - ee_yaw(c.eq))) < 0.08)
@@ -546,7 +553,7 @@ class Grasp(ScriptedSkill):
         # 1: descend
         m = ph == 1
         if m.any():
-            c.tgt[m] = np.c_[o["p"][m, :2], gz[m]]
+            c.tgt[m] = np.c_[oxy[m], gz[m]]
             c.gain[m], c.vmax[m], c.grip[m] = 10.0, 0.6, 1.0
             c.q_des[m] = down_quat(yaw[m])
             c.contact_ok[m] = True
@@ -588,7 +595,9 @@ class Grasp(ScriptedSkill):
             c.tgt[m] = np.c_[S["anchor"][ids[m], :2], z[m]]
             c.gain[m], c.vmax[m], c.grip[m] = 8.0, 0.6, -1.0
             c.need_hold[m] = True
-            self._goto(c, m & (np.abs(c.ee[:, 2] - z) < 0.01), self.DONE_PHASE)
+            # one-sided: reach the lift height (a 1 cm two-sided tolerance stopped 8 mm short, leaving
+            # a tilted mug below done_when's lifted(obj, 0.015) on IsaacSim)
+            self._goto(c, m & (c.ee[:, 2] > z - 0.003), self.DONE_PHASE)
             self._goto(c, m & ~held & S["lost"][ids], 4)
         # 4: retry: open and rise
         m = ph == 4
@@ -769,6 +778,9 @@ class Upright(ScriptedSkill):
         (OBJ,), ("recovery",), "present({obj}) & tipped({obj}) & ~holding(any)",
         "upright({obj}) & ~holding({obj})", 450)
     PHASE_BUDGET = 120
+    ROT_CLEAR = 0.06  # extra lift before the 90 deg turn (Isaac: turning 4 cm above the counter hit it)
+    ROT_FRAC = 0.2  # fraction of the turn error closed per step
+    ROT_BUDGET = 120  # steps for the turn before giving up this attempt
 
     def _plan(self, c: Ctx) -> None:
         S, ids = self.S, c.ids
@@ -777,7 +789,13 @@ class Upright(ScriptedSkill):
         u = R[:, :, 2].copy()  # body z (world)
         u[:, 2] = 0.0
         u /= np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-9)
-        yaw = nearest_sym_yaw(np.arctan2(u[:, 1], u[:, 0]), ee_yaw(c.eq), np.pi)
+        # grasp yaw (period pi). Odd retries take the other one (hand rolled 180 deg about the
+        # approach axis): on IsaacSim the 90 deg turn sometimes cannot converge for one of the two
+        # (wrist at its joint limit), so the retry would fail the same way. S.fval = start yaw.
+        first = S["t"][ids] == 0
+        S["fval"][ids[first]] = ee_yaw(c.eq[first])
+        ref = S["fval"][ids] + np.pi * (S["retries"][ids] % 2)
+        yaw = nearest_sym_yaw(np.arctan2(u[:, 1], u[:, 0]), ref, np.pi)
         hover = o["top"] + 0.06
         gz = np.maximum(o["p"][:, 2], c.tz + 0.012)
         dxy = np.linalg.norm(o["p"][:, :2] - c.ee[:, :2], axis=1)
@@ -810,11 +828,16 @@ class Upright(ScriptedSkill):
             self._goto(c, m & settled & ~ok, 7)
         m = ph == 3
         if m.any():
-            z = c.tz + 0.5 * o["size"][:, 2] + 0.04
+            z = c.tz + 0.5 * o["size"][:, 2] + 0.04 + self.ROT_CLEAR
             c.tgt[m] = np.c_[S["anchor"][ids[m], :2], z[m]]
             c.gain[m], c.vmax[m], c.grip[m] = 8.0, 0.5, -1.0
             c.need_hold[m] = True
             self._goto(c, m & (np.abs(c.ee[:, 2] - z) < 0.01), 4)
+        # dropped while lifting / turning / lowering (measured on IsaacSim: the turn can shake the
+        # object loose; without this the phase machine hung in phase 4/5 with closed empty fingers)
+        lost = (ph >= 3) & (ph <= 5) & S["lost"][ids]
+        self._goto(c, lost, 7)
+        ph = np.where(lost, 7, ph)
         m = ph == 4
         if m.any():
             e = ids[m]
@@ -826,11 +849,13 @@ class Upright(ScriptedSkill):
             c.q_des[m] = qd
             c.tgt[m] = S["anchor"][e]
             c.grip[m] = -1.0
-            c.rot_frac[m] = 0.3
+            c.rot_frac[m] = self.ROT_FRAC
             c.need_hold[m] = True
             err = np.linalg.norm(quat_to_rotvec(quat_mul(qd, quat_conj(c.eq[m]))), axis=1)
             done = np.zeros(c.n, bool)
             done[np.nonzero(m)[0]] = err < 0.04
+            # the turn does not converge (arm at a joint limit / in contact): drop it and retry
+            self._goto(c, m & ~done & (c.tp > self.ROT_BUDGET), 7)
             S["vec"][ids[done]] = 0.0
             if done.any():  # remember the target orientation for the following phases
                 S["qanchor"][ids[done]] = qd[done[m]]
@@ -844,7 +869,18 @@ class Upright(ScriptedSkill):
             c.q_des[m] = S["qanchor"][ids[m]]
             c.gain[m], c.vmax[m], c.grip[m] = 8.0, 0.3, -1.0
             c.contact_ok[m], c.need_hold[m] = True, True
-            down = m & ((np.abs(o["bot"] - (c.tz + 0.006)) < 0.004) | (S["zstall"][ids] >= 5))
+            # progress-based support detection (S.vec[0] = lowest z, [1] = steps since 2 mm progress):
+            # when the object touches down before its estimated bottom does, the P action decays below
+            # the zstall threshold and the phase hung (measured on IsaacSim)
+            e = ids[m]
+            new = c.tp[m] == 0
+            S["vec"][e, 0] = np.where(new, c.ee[m, 2], S["vec"][e, 0])
+            better = c.ee[m, 2] < S["vec"][e, 0] - 0.002
+            S["vec"][e, 0] = np.where(better, c.ee[m, 2], S["vec"][e, 0])
+            S["vec"][e, 1] = np.where(new | better, 0.0, S["vec"][e, 1] + 1.0)
+            flat = np.zeros(c.n, bool)
+            flat[m] = S["vec"][e, 1] >= 10
+            down = m & ((np.abs(o["bot"] - (c.tz + 0.006)) < 0.004) | (S["zstall"][ids] >= 5) | flat)
             qa = S["qanchor"][ids[down]].copy()
             self._goto(c, down, 6)
             S["qanchor"][ids[down]] = qa
@@ -931,6 +967,11 @@ class PushTo(ScriptedSkill):
         (OBJ, DEST), ("progress", "recovery"), "present({obj}) & ~holding(any) & ~in({obj},{dest})",
         "in({obj},{dest}) & ~holding(any)", 600)
     TOL = 0.012
+    # choose x-then-y or y-then-x by the objects each L-path sweeps through. Off: neutral on IsaacSim
+    # (0.59 vs 0.58, n=64, with ALIGN_YAW="along") and on MockSim (n=48).
+    LEG_ORDER = False
+    ALIGN_YAW = "along"  # hand yaw during the push: "along" | "across" | "off" (see _plan)
+    STALL_STEPS = 40  # steps without 4 mm of object progress -> retry with the other leg first (0 = off)
 
     def _plan(self, c: Ctx) -> None:
         S, ids = self.S, c.ids
@@ -939,6 +980,10 @@ class PushTo(ScriptedSkill):
         c.grip[:] = -1.0
         ph = c.phase
         err = d["p"] - o["p"]
+        first = (S["t"][ids] == 0) & self.LEG_ORDER
+        if first.any():  # leg order: the L-path (x-then-y or y-then-x) that sweeps through fewer objects
+            r = np.nonzero(first)[0]
+            S["fval"][ids[r]] = self._leg_order(c, o, d, r)
         # aux = bitmask of finished axes (1 = x, 2 = y); fval = current axis (0 = x, 1 = y)
         cur = S["fval"][ids].astype(np.int64)
         for _ in range(2):  # skip axes already within tolerance / finished
@@ -962,14 +1007,33 @@ class PushTo(ScriptedSkill):
         m = ph == 0
         if m.any():
             c.tgt[m] = np.c_[c.ee[m, :2], np.maximum(clear[m], c.ee[m, 2])]
+            # re-verify finished legs: the object can slide sideways during the other leg (measured on
+            # IsaacSim: "both legs done" while 16 cm off the zone, ending in DONE outside the dest)
+            off_ax = np.abs(err[:, :2]) > 2 * self.TOL
+            redo = m & (S["aux"][ids] >= 3) & off_ax.any(1)
+            if redo.any():
+                er = ids[redo]
+                S["aux"][er] = np.where(off_ax[redo, 0], 0, 1) | np.where(off_ax[redo, 1], 0, 2)
+                S["fval"][er] = np.where(off_ax[redo, 0], 0.0, 1.0)
+                S["retries"][er] += 1
             fin = m & (S["aux"][ids] >= 3)
             self._goto(c, fin, self.DONE_PHASE)
             self._goto(c, m & ~fin & ~skip & (c.ee[:, 2] > clear - 0.012), 1)
+        # hand yaw during the push (measured on IsaacSim: with the hand housing across the push it
+        # sweeps a ~20 cm swath at 6-10 cm height and x-legs stalled against the bin wall)
+        # "across": hand y (finger pair, and the ~20 cm wide hand housing) across the push direction;
+        # "along": hand y along the push (narrow 6 cm housing footprint sideways, one finger's 2 cm pad
+        # pushes); "off": keep the current yaw. down_quat(0) has the hand y axis along world y.
+        al = self.ALIGN_YAW
+        yaw_p = nearest_sym_yaw(np.where((ax == 1) == (al == "across"), np.pi / 2, 0.0), ee_yaw(c.eq), np.pi)
+        yaw_ok = (np.abs(wrap(yaw_p - ee_yaw(c.eq))) < 0.1) | (al == "off")
+        mm = (ph >= 1) & (ph <= 3) & (al != "off")
+        c.q_des[mm] = down_quat(yaw_p[mm])
         m = ph == 1
         if m.any():
             c.tgt[m] = np.c_[pre[m], clear[m]]
             c.gain[m], c.vmax[m] = 10.0, 0.8
-            self._goto(c, m & ((np.linalg.norm(pre - c.ee[:, :2], axis=1) < 0.006) | (S["stall"][ids] >= 8)), 2)
+            self._goto(c, m & yaw_ok & ((np.linalg.norm(pre - c.ee[:, :2], axis=1) < 0.006) | (S["stall"][ids] >= 8)), 2)
         m = ph == 2
         if m.any():
             pz = np.maximum(o["bot"] + 0.012, c.tz + 0.008)
@@ -997,12 +1061,60 @@ class PushTo(ScriptedSkill):
             reached = m & ((along < 0.004) | (np.abs(e_ax) < 0.004))
             if reached.any():
                 S["aux"][ids[reached]] |= (1 << ax[reached])
-            self._goto(c, reached | lost_contact | (m & (c.tp > 250)), 0)
+            # progress stall (object blocked, e.g. against a bin wall or another object): measured on
+            # IsaacSim, the hand otherwise pushes into the obstacle until the 600-step budget runs out.
+            # Retry with the other leg first. S.vec[0] = best object coordinate along the push, [1] = steps
+            # since 4 mm of progress.
+            e = ids[m]
+            prog = np.einsum("bi,bi->b", o["p"][m, :2], unit[m]) * s[m]
+            new = c.tp[m] == 0
+            S["vec"][e, 0] = np.where(new, prog, S["vec"][e, 0])
+            better = prog > S["vec"][e, 0] + 0.004
+            S["vec"][e, 0] = np.where(better, prog, S["vec"][e, 0])
+            S["vec"][e, 1] = np.where(new | better, 0.0, S["vec"][e, 1] + 1.0)
+            stuck = np.zeros(c.n, bool)
+            stuck[m] = S["vec"][e, 1] > self.STALL_STEPS
+            stuck &= ~reached & (self.STALL_STEPS > 0)
+            if stuck.any():
+                es = ids[stuck]
+                S["retries"][es] += 1
+                other = 1 - ax[stuck].clip(0, 1)
+                S["aux"][es] &= ~(1 << other)
+                S["fval"][es] = other
+            self._goto(c, reached | lost_contact | stuck | (m & (c.tp > 250)), 0)
         gave = (S["retries"][ids] > self.cfg.max_retries) & (c.phase != self.FAIL_PHASE)
         self._goto(c, gave, self.FAIL_PHASE)
         for p in (self.DONE_PHASE, self.FAIL_PHASE):
             mm = c.phase == p
             c.tgt[mm] = S["anchor"][ids[mm]]
+
+
+    def _leg_order(self, c: Ctx, o: dict, d: dict, r: np.ndarray) -> np.ndarray:
+        """(len(r),) first axis (0 = x, 1 = y) of the L-shaped push whose swept footprint (object + the
+        hand behind it) overlaps fewer other objects (taller than 6 mm); ties -> x first."""
+        S, sc = self.S, self.scene
+        e = c.ids[r]
+        P, Q = S["est_p"][e], S["est_q"][e]  # (n, M, 3/4)
+        H = aabb_half(self.size[None].repeat(len(r), 0), Q)
+        jo, jd = o["j"][r], d["j"][r]
+        p0, p1 = o["p"][r, :2], d["p"][r, :2]
+        ho = o["h"][r, :2] + EE_RADIUS + 0.01
+        cost = np.zeros((len(r), 2))
+        for first in (0, 1):
+            corner = p0.copy()
+            corner[:, first] = p1[:, first]
+            # behind-the-object hand positions extend the first leg's start, the corner the second's
+            for a0, a1 in ((p0, corner), (corner, p1)):
+                lo = np.minimum(a0, a1) - ho
+                hi = np.maximum(a0, a1) + ho
+                for j, ob in enumerate(sc.objects):
+                    if ob.size[2] < 0.006:
+                        continue
+                    pj, hj = P[:, j, :2], H[:, j, :2]
+                    present = P[:, j, 2] > sc.table_z - 0.2
+                    hit = (pj + hj > lo).all(1) & (pj - hj < hi).all(1) & present & (jo != j) & (jd != j)
+                    cost[:, first] += hit
+        return np.where(cost[:, 1] < cost[:, 0], 1.0, 0.0)
 
 
 class RetreatAndHold(ScriptedSkill):

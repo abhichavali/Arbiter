@@ -17,6 +17,7 @@ if [ -f "${PERSIST}/cove_arbiter_env.sh" ]; then
   ARB_PY="$(bash -c "source ${PERSIST}/cove_arbiter_env.sh >/dev/null 2>&1; echo \${COVE_ARB_PY}")"
 fi
 export COVE_ARB_PY="${ARB_PY}"  # sweeps retrain / serve variants of a served Arbiter with it
+export PYTHONUNBUFFERED=1  # progress lines reach the logs while jobs run
 RUNS="${COVE_RUNS:-${PERSIST}/runs}"
 DATA="${COVE_DATA:-${PERSIST}/data}"
 SMOKE=0; SMOKE_FLAG=""
@@ -53,7 +54,8 @@ data_pipeline() {  # data_pipeline <root> [data config yaml]   collect -> branch
   [ -n "${cfg}" ] && c=(--config "${cfg}")
   say "data pipeline -> ${root}"
   "${COVE_PY}" -m cove.data.collect --root "${root}" --backend isaac ${SMOKE_FLAG} "${c[@]}"
-  "${COVE_PY}" -m cove.data.branch  --root "${root}" --backend isaac ${SMOKE_FLAG} "${c[@]}"
+  "${COVE_PY}" -m cove.data.branch  --root "${root}" --backend isaac ${SMOKE_FLAG} "${c[@]}" \
+    ${BRANCH_NUM_ENVS:+--num-envs ${BRANCH_NUM_ENVS}}
   "${COVE_PY}" -m cove.data.label   --root "${root}" ${SMOKE_FLAG} "${c[@]}"
 }
 
@@ -76,9 +78,24 @@ serve_arbiter() {  # serve_arbiter <model> <checkpoint|-> <port>  -> d3-mini etc
   local model="$1" ck="$2" port="$3" c=()  #   --set methods.<m>.remote=127.0.0.1:<port> from the Isaac-env loop
   [ "${ck}" != "-" ] && c=(--checkpoint "${ck}")
   [ -n "${ARB_PY}" ] || die "Arbiter venv missing"
-  "${ARB_PY}" -m cove.eval.arbiter_server --model "${model}" "${c[@]}" --port "${port}" \
+  "${ARB_PY}" -m cove.eval.arbiter_server --model "${model}" "${c[@]}" --port "${port}" ${ARB_CONFIG:+--config ${ARB_CONFIG}} \
     > "${OUT}/arbiter_server_${port}.log" 2>&1 &
   SERVERS+=($!)
   say "arbiter server ${model} on :${port} (pid $!)"
 }
-trap 'for p in "${SERVERS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done' EXIT
+serve_branch() {  # serve_branch <port> [num_envs] [extra args]  -> camera-less Isaac branch sim for greedy/oracle/decomposer
+  local port="$1" nenv="${2:-512}"; shift 2 || shift $#
+  "${COVE_PY}" -m cove.eval.branch_server --port "${port}" --num-envs "${nenv}" "$@" \
+    > "${OUT}/branch_server_${port}.log" 2>&1 &
+  SERVERS+=($!)
+  say "branch server on :${port} B=${nenv} (pid $!)"
+  for _ in $(seq 1 120); do grep -q "ready on" "${OUT}/branch_server_${port}.log" 2>/dev/null && return 0; sleep 2; done
+  die "branch server did not come up (see ${OUT}/branch_server_${port}.log)"
+}
+kill_servers() {  # Isaac children may ignore SIGTERM during Kit teardown: escalate to SIGKILL (no hung GPU process)
+  for p in "${SERVERS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done
+  sleep 3
+  for p in "${SERVERS[@]:-}"; do [ -n "$p" ] && kill -9 "$p" 2>/dev/null || true; done
+  SERVERS=()
+}
+trap kill_servers EXIT
