@@ -22,6 +22,8 @@ collect:
   interrupt_prob: 0.03             # per tick
   disturb_prob: 0.85               # per episode
   disturb_kinds: [slip, push, tip, move_target, ee_bump]
+  design: crossed                  # round 2: (task, kind) from cove/core/design.episode_cell per split index, kinds =
+  crossed_none: true               #   [none] + disturb_kinds (6 cells per task; disturb_prob unused); "random" = old
   disturb_tick_range: [4, 40]
   disturbed_window_ticks: 10
   planner_period_ticks: 12         # ~1.5 s planner refresh => stale subgoals (goal_reached positives)

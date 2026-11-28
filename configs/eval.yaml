@@ -15,6 +15,10 @@ label_version: null         # labels/v<k>; null = highest present
 tasks: [put_mug_in_bin, stack_blocks, mug_on_plate, block_to_shelf]
 episodes: {test: 48, test_heldout_layout: 24}
 disturbance_kinds: [slip, push, tip, move_target, ee_bump]   # kill test = disturbance-recovery episodes (every episode disturbed once)
+# round 2: "crossed" = every (task, disturbance kind) cell equally often in each block of len(tasks) x len(kinds)
+# consecutive episodes (cove/core/design.episode_cell); "legacy" = the old rotation, which confounded task and kind
+# (4 tasks x 5 kinds: task t always got kind t, ee_bump never). Exactly balanced when episodes is a multiple of 20.
+episode_design: crossed
 disturbance_magnitude: [0.5, 1.5]
 privileged_skills: null     # null = configs/data.yaml privileged_skills; false = noisy-state students
 

@@ -32,6 +32,12 @@ class CollectConfig:
     disturb_prob: float = 0.6  # per episode
     disturb_kinds: list[str] = field(default_factory=lambda: ["slip", "push", "tip", "move_target", "ee_bump"])
     disturb_tick_range: tuple[int, int] = (4, 40)
+    # "random": task = tasks[seed % T], one disturbance with prob disturb_prob, kind uniform over disturb_kinds.
+    # "crossed" (round 2): (task, kind) from cove.core.design.episode_cell over the episode index within each split,
+    # kinds = ["none"] (if crossed_none) + disturb_kinds, so every task x kind cell occurs equally often per
+    # block of T x K episodes (disturb_prob is then unused: the "none" cell gives 1/K undisturbed episodes).
+    design: str = "random"
+    crossed_none: bool = True
     disturbed_window_ticks: int = 8  # states this many ticks after a disturbance get source="disturbed"
     planner_period_ticks: int = 12  # subgoal/option set refresh (~1.5 s) -> stale subgoals give goal_reached=1
     target_options: int = 30

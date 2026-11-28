@@ -32,6 +32,7 @@ import yaml
 
 from cove.arbiter.switching import SwitchConfig
 from cove.core.io import to_jsonable
+from cove.core.design import episode_cell, legacy_eval_cell  # noqa: F401 (episode_cell re-exported)
 from cove.core.types import ARBITER_EVERY, CONTROL_DT, ESCALATE_SKILL, SAFE_SKILL, ArbiterInput, Disturbance
 from cove.data.config import DataConfig, load_config
 from cove.data.tasks import task_context
@@ -201,16 +202,6 @@ def disturbance_event(kind: str, obj: str | None, dest: str | None, mag: float, 
     raise ValueError(kind)
 
 
-def episode_cell(i: int, n_tasks: int, n_kinds: int) -> tuple[int, int]:
-    """(task index, kind index) of episode ``i``: every block of ``n_tasks * n_kinds`` consecutive episodes covers
-    each (task, kind) cell exactly once, and consecutive episodes rotate tasks. The old rule
-    ``kind = (i + i // T) % K`` reduces to ``kind = i % T`` when K = T + 1 (4 tasks, 5 kinds): every task always
-    got the same kind and ee_bump never occurred (found 2026-11-28)."""
-    c = i % (n_tasks * n_kinds)
-    t = c % n_tasks
-    return t, (c // n_tasks + t) % n_kinds
-
-
 def make_episodes(env: Env, eval_set: str = "test", n: int | None = None, kinds: Sequence[str] | None = None,
                   tasks: Sequence[str] | None = None) -> list[EvalEpisode]:
     """Deterministic held-out episodes: seeds from the TEST ranges of configs/data.yaml (never train/val)."""
@@ -229,6 +220,10 @@ def make_episodes(env: Env, eval_set: str = "test", n: int | None = None, kinds:
     kinds = list(kinds if kinds is not None else env.cfg.get("disturbance_kinds", ["none"]))
     lo, hi = env.cfg.get("disturbance_magnitude", [0.5, 1.5])
     max_steps = int(env.cfg.get("loop", {}).get("max_steps", 900))
+    # episode_design: "crossed" (round 2: every task x kind cell equally often, configs/eval.yaml) or "legacy"
+    # (the old rotation, the code default so pre-round-2 configs/results reproduce)
+    design = str(env.cfg.get("episode_design", "legacy"))
+    cell = {"crossed": episode_cell, "legacy": legacy_eval_cell}[design]
     out = []
     off = int(env.cfg.get("episode_offset", 0) or 0)  # extend a paired design with NEW seeds (never re-run/drop)
     for i in range(off, off + n):
@@ -238,7 +233,7 @@ def make_episodes(env: Env, eval_set: str = "test", n: int | None = None, kinds:
         bad = (tr[:1] + [(test_lo, 10**12)] if split_ == "val" else
                [(c.seed_base["val"], 10**12)] if split_ == "train" else tr)
         assert not any(a <= seed < b for a, b in bad), "eval seed inside a forbidden seed range"
-        ti, ki = episode_cell(i, len(tasks), max(len(kinds), 1))  # balanced task x kind crossing
+        ti, ki = cell(i, len(tasks), max(len(kinds), 1))
         task = tasks[ti]
         rng = np.random.default_rng([seed, 99])
         kind = kinds[ki] if kinds else "none"

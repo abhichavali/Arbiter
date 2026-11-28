@@ -1,14 +1,19 @@
-"""make_episodes crosses tasks and disturbance kinds (the old rotation confounded them when K = T + 1)."""
+"""Crossed task x disturbance design for eval (make_episodes) and data collection (episode_specs).
+
+The old eval rotation confounded task and kind when K = T + 1 (4 tasks, 5 kinds: task t always got kind t and
+ee_bump never occurred)."""
 from __future__ import annotations
 
+import collections
+import dataclasses
 import itertools
 
 import pytest
 
-from cove.eval.experiments import episode_cell
+from cove.core.design import episode_cell, legacy_eval_cell
 
 
-@pytest.mark.parametrize("T,K", [(4, 5), (4, 4), (1, 5), (4, 1), (3, 6), (5, 2)])
+@pytest.mark.parametrize("T,K", [(4, 5), (4, 6), (4, 4), (1, 5), (4, 1), (3, 6), (5, 2)])
 def test_every_block_covers_every_cell_once(T, K):
     for block in range(3):
         cells = [episode_cell(block * T * K + j, T, K) for j in range(T * K)]
@@ -20,22 +25,76 @@ def test_tasks_rotate_and_is_deterministic():
     assert [episode_cell(i, 4, 5) for i in range(40)] == [episode_cell(i, 4, 5) for i in range(40)]
 
 
-def test_old_rule_was_confounded():
-    old = {(i % 4, (i + i // 4) % 5) for i in range(200)}
-    assert len(old) == 4  # each task saw a single kind
-    new = {episode_cell(i, 4, 5) for i in range(200)}
-    assert len(new) == 20
+def test_legacy_rule_was_confounded():
+    assert len({legacy_eval_cell(i, 4, 5) for i in range(200)}) == 4  # each task saw a single kind
+    assert len({episode_cell(i, 4, 5) for i in range(200)}) == 20
 
 
-def test_make_episodes_crosses(tmp_path):
+@pytest.fixture(scope="module")
+def eval_env(tmp_path_factory):
     from eval_fixtures import FAST, copy_dataset
-    from cove.eval.experiments import deep_merge, load_eval_config, make_env, make_episodes
+    from cove.eval.experiments import deep_merge, load_eval_config, make_env
 
-    root = copy_dataset(tmp_path / "ds")
-    over = deep_merge(FAST, {"data_root": root})
-    env = make_env(load_eval_config(smoke=True, overrides=over), "mock", tmp_path / "out", log=lambda s: None)
-    kinds = ["slip", "push", "tip", "move_target", "ee_bump"]
-    eps = make_episodes(env, "test", n=4 * len(kinds) * 2, kinds=kinds)
+    d = tmp_path_factory.mktemp("cross")
+    root = copy_dataset(d / "ds")
+    over = deep_merge(FAST, {"data_root": root, "tasks": ["put_mug_in_bin", "stack_blocks", "mug_on_plate",
+                                                          "block_to_shelf"]})
+    return make_env(load_eval_config(smoke=True, overrides=over), "mock", d / "out", log=lambda s: None)
+
+
+KINDS = ["slip", "push", "tip", "move_target", "ee_bump"]
+
+
+def test_eval_config_selects_crossed(eval_env):
+    assert eval_env.cfg["episode_design"] == "crossed"
+
+
+def test_make_episodes_crossed_counts_equal(eval_env):
+    from cove.eval.experiments import make_episodes
+
+    eps = make_episodes(eval_env, "test", n=200, kinds=KINDS)
+    tasks = sorted({e.task for e in eps})
+    cnt = collections.Counter((e.task, e.episode_id.rsplit("-", 1)[1]) for e in eps)
+    assert len(tasks) == 4
+    assert set(cnt) == set(itertools.product(tasks, KINDS))  # all 20 cells, ee_bump included
+    assert set(cnt.values()) == {10}  # 200 episodes = 10 per cell
+
+
+def test_make_episodes_legacy_is_code_default(eval_env):
+    from cove.eval.experiments import make_episodes
+
+    env = dataclasses.replace(eval_env, cfg={k: v for k, v in eval_env.cfg.items() if k != "episode_design"})
+    eps = make_episodes(env, "test", n=40, kinds=KINDS)
     tasks = sorted({e.task for e in eps})
     cells = {(e.task, e.episode_id.rsplit("-", 1)[1]) for e in eps}
-    assert len(cells) == len(tasks) * len(kinds)
+    assert len(tasks) == 4
+    assert len(cells) == 4 and not any(k == "ee_bump" for _, k in cells)  # the old confounded rotation
+
+
+def test_collect_crossed_counts_equal():
+    from cove.data.collect import episode_specs
+    from cove.data.config import load_config
+
+    cfg = load_config()
+    assert cfg.collect.design == "crossed" and cfg.collect.crossed_none
+    T = len([t for t in cfg.collect.tasks if t in cfg.plans])
+    K = 1 + len(cfg.collect.disturb_kinds)
+    n = 3 * T * K
+    cfg = dataclasses.replace(cfg, collect=dataclasses.replace(cfg.collect, episodes={"train": n, "val": T * K,
+                                                                                       "test": T * K},
+                                                               heldout_layout_episodes=0))
+    sp = episode_specs(cfg)
+    for split, m in (("train", 3), ("val", 1), ("test", 1)):
+        cnt = collections.Counter((s.task, s.kind) for s in sp if s.split == split)
+        assert len(cnt) == T * K and set(cnt.values()) == {m}
+        assert {k for _, k in cnt} == {"none", *cfg.collect.disturb_kinds}  # ee_bump included
+
+
+def test_collect_random_design_unchanged():
+    from cove.data.collect import episode_specs
+    from cove.data.config import load_config
+
+    cfg = load_config()
+    cfg = dataclasses.replace(cfg, collect=dataclasses.replace(cfg.collect, design="random"))
+    tasks = [t for t in cfg.collect.tasks if t in cfg.plans]
+    assert all(s.kind is None and s.task == tasks[s.seed % len(tasks)] for s in episode_specs(cfg))

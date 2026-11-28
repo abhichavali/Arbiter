@@ -28,6 +28,7 @@ from typing import Any, Callable, Sequence
 
 import numpy as np
 
+from cove.core.design import episode_cell
 from cove.core.io import save_snapshot, to_jsonable
 from cove.core.predicates import check_batch
 from cove.core.types import ARBITER_EVERY, ESCALATE_SKILL, Disturbance, Frames, OptionSet, SimBackend, StateRecord
@@ -49,21 +50,33 @@ class EpisodeSpec:
     task: str
     eval_set: str
     index: int  # within its split (for sharding)
+    kind: str | None = None  # crossed design: this episode's disturbance kind ("none" = undisturbed)
 
 
 def episode_specs(cfg: DataConfig) -> list[EpisodeSpec]:
     c = cfg.collect
     tasks = [t for t in c.tasks if t in cfg.plans] or list(c.tasks)
+    if c.design not in ("random", "crossed"):
+        raise ValueError(f"collect.design must be random | crossed, got {c.design!r}")
+    kinds = (["none"] if c.crossed_none else []) + list(c.disturb_kinds)
+
+    def pick(seed: int, i: int) -> tuple[str, str | None]:
+        if c.design == "crossed":
+            ti, ki = episode_cell(i, len(tasks), len(kinds))
+            return tasks[ti], kinds[ki]
+        return tasks[seed % len(tasks)], None
+
     out: list[EpisodeSpec] = []
     for split in SPLITS:
         for i in range(int(c.episodes.get(split, 0))):
             seed = int(c.seed_base[split]) + i
-            out.append(EpisodeSpec(f"{split}-{seed:08d}", seed, split, tasks[seed % len(tasks)], split, i))
+            t, k = pick(seed, i)
+            out.append(EpisodeSpec(f"{split}-{seed:08d}", seed, split, t, split, i, k))
     n_test = int(c.episodes.get("test", 0))
     for i in range(c.heldout_layout_episodes):
         seed = c.heldout_seed_base + i
-        out.append(EpisodeSpec(f"testho-{seed:08d}", seed, "test", tasks[seed % len(tasks)],
-                               "test_heldout_layout", n_test + i))
+        t, k = pick(seed, i)
+        out.append(EpisodeSpec(f"testho-{seed:08d}", seed, "test", t, "test_heldout_layout", n_test + i, k))
     seeds = [s.seed for s in out]
     assert len(seeds) == len(set(seeds)), "episode seeds overlap across splits"
     return out
@@ -146,7 +159,11 @@ class Collector:
             planner, holder = make_planner(self.lib, ctx, ft.goal, subgoals, self.vocab, s.seed, c.target_options)
             rng = np.random.default_rng([s.seed, 11])
             ep = _Ep(s, ctx, ft.goal, subgoals, planner, holder, rng, deque(maxlen=c.n_frames))
-            if rng.random() < c.disturb_prob and c.disturb_kinds:
+            if s.kind is not None:  # crossed design: the kind is fixed by the episode's cell
+                if s.kind != "none":
+                    ep.disturb_tick = int(rng.integers(c.disturb_tick_range[0], c.disturb_tick_range[1] + 1))
+                    ep.disturb_kind = s.kind
+            elif rng.random() < c.disturb_prob and c.disturb_kinds:
                 ep.disturb_tick = int(rng.integers(c.disturb_tick_range[0], c.disturb_tick_range[1] + 1))
                 ep.disturb_kind = str(c.disturb_kinds[int(rng.integers(len(c.disturb_kinds)))])
             eps.append(ep)
