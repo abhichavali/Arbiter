@@ -96,6 +96,14 @@ def _set_cache(arbiter, on: bool) -> None:
         m.encoder.use_cache = False
 
 
+def _proprio_text(i: int) -> str:
+    """v4b-style robot-readings line (cove.data.proprio format), varying per tick."""
+    from cove.data.proprio import proprio_text
+
+    return proprio_text([0.08, 0.06, 0.012 + 0.001 * (i % 7)], [[0.45, 0.03, 1.2], [0.48, 0.05, 1.15], [0.52, 0.1, 1.08]],
+                        [36, 18, 0])
+
+
 def bench_one(arbiter, n: int, stereo: bool, ihw, K: int, scenario: str, iters: int, warmup: int,
               src_hw=(480, 640), stages: int = 5) -> dict:
     from .prompt import build_prompt
@@ -109,7 +117,7 @@ def bench_one(arbiter, n: int, stereo: bool, ihw, K: int, scenario: str, iters: 
     def make(i: int) -> ArbiterInput:
         o = opts[i % 2] if scenario == "refresh" else opts[0]
         return ArbiterInput("Put the red mug in the bin", "Pick up the red mug", stream.window(n), o,
-                            current_option_id="o00")
+                            current_option_id="o00", proprio=_proprio_text(i) if arbiter.prompt_cfg.proprio else None)
 
     for i in range(warmup):
         arbiter.decide(make(i))
@@ -172,6 +180,7 @@ def main(argv=None):
     ap.add_argument("--gc-freeze", action="store_true", help="gc.collect(); gc.freeze() after model load")
     ap.add_argument("--no-done-when", action="store_true")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--proprio", action="store_true", help="v4b: add the robot-readings State line to every prompt")
     args = ap.parse_args(argv)
 
     from .model import VLMArbiter
@@ -212,7 +221,7 @@ def main(argv=None):
 
             gc.collect()
             gc.freeze()
-        arb = VLMArbiter(model, PromptConfig(packed_style=args.packed_style,
+        arb = VLMArbiter(model, PromptConfig(packed_style=args.packed_style, proprio=args.proprio,
                                              include_done_when=not args.no_done_when), fast=not args.no_fast)
         for sc, n, st, hw, K in itertools.product(args.scenarios, args.n_frames, args.stereo, args.image_hw, args.K):
             all_rows.append(bench_one(arb, n, bool(st), (hw, hw), K, sc, args.iters, args.warmup,
@@ -224,7 +233,7 @@ def main(argv=None):
         r["gate_ok"] = r["p95_ms"] <= args.gate_ms
     summary = {"gate_ms": args.gate_ms, "compile": args.compile, "fast": not args.no_fast, "fp8": args.fp8,
                "cpu_threads": args.cpu_threads, "gc_freeze": args.gc_freeze,
-               "packed_style": args.packed_style, "done_when": not args.no_done_when, "gpu_sharing_before": sharing_before,
+               "packed_style": args.packed_style, "proprio": args.proprio, "done_when": not args.no_done_when, "gpu_sharing_before": sharing_before,
                "gpu_sharing_after": gpu_sharing(), "rows": all_rows,
                "passing_configs": [r for r in all_rows if r["gate_ok"]]}
     try:
