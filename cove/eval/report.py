@@ -323,7 +323,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     help="gates measured outside the result schema (scripts/remote/gate_sources.py)")
     a = ap.parse_args(argv)
     gcfg = dict(load_eval_config(a.config).get("gates", {}))
-    if a.manual_gates and Path(a.manual_gates).exists():
+    if a.manual_gates and not a.template and Path(a.manual_gates).exists():
         import json
 
         gcfg["_manual_rows"] = json.loads(Path(a.manual_gates).read_text())["rows"]
