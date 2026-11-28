@@ -162,6 +162,8 @@ _BASE_FIELDS: dict[str, tuple[tuple[int, ...], Any, Any]] = {
     "pend": ((-1,), np.int64, 0),
     # held-object belief (from proprioception)
     "held": ((), np.int64, -1), "off": ((3,), float, 0.0), "qrel": ((4,), float, (1.0, 0.0, 0.0, 0.0)),
+    # skill-specific spare pose (Upright: hand pose at the grasp, to undo a turn that cannot finish)
+    "paux": ((3,), float, 0.0), "qaux": ((4,), float, (1.0, 0.0, 0.0, 0.0)),
 }
 
 
@@ -182,6 +184,7 @@ class Ctx:
         self.grip = S["gkeep"][ids].copy()
         self.q_des = down_quat(ee_yaw(self.eq))  # default: stay pointing down at the current yaw
         self.rot_frac = np.full(self.n, skill.cfg.rot_gain)
+        self.rot_vmax = np.ones(self.n)  # cap on |rotation action| (1 = ROT_STEP rad per step)
         self.contact_ok = np.zeros(self.n, bool)  # stalls are expected (contact phases)
         self.need_hold = np.zeros(self.n, bool)  # the skill relies on holding its object
 
@@ -265,7 +268,7 @@ class ScriptedSkill:
         self._plan(c)
         a = np.zeros((len(ids), ACTION_DIM))
         a[:, :3] = servo(c.ee, c.tgt, c.gain, c.vmax)
-        a[:, 3:6] = orient(c.eq, c.q_des, c.rot_frac[:, None])
+        a[:, 3:6] = np.clip(orient(c.eq, c.q_des, c.rot_frac[:, None]), -c.rot_vmax[:, None], c.rot_vmax[:, None])
         a[:, 6] = c.grip
         a = np.clip(a, -1.0, 1.0)
         S["prev_a"][ids] = a[:, :3]
@@ -783,7 +786,18 @@ class Upright(ScriptedSkill):
     PHASE_BUDGET = 120
     ROT_CLEAR = 0.06  # extra lift before the 90 deg turn (Isaac: turning 4 cm above the counter hit it)
     ROT_FRAC = 0.2  # fraction of the turn error closed per step
-    ROT_BUDGET = 120  # steps for the turn before giving up this attempt
+    # IsaacSim trace 2026-11-28 (128 envs, noisy, scripts/skillfix/trace_upright.py): 30/118 turns timed out
+    # and 13 dropped the mug mid-turn; the timeout path (phase 7) opened the hand 10 cm up and the mug fell
+    # and rolled (mean 24 cm drift, 10% off the counter). 19 of the 30 had stopped 2-8 deg short of the
+    # 2.3 deg test with the mug already upright; the rest stalled near 35 deg (wrist limit).
+    ROT_BUDGET = 160  # steps for the turn before giving up this attempt (slower turn below)
+    ROT_VMAX = 0.5  # cap on the turn rate (x ROT_STEP rad per step): 1.25 rad/s instead of 2.5
+    ROT_TOL = 0.04  # turn converged (rad) ...
+    ROT_TOL_LATE = 0.12  # ... or, after ROT_LATE steps, the hand axis within this of horizontal (|z . world z|):
+    # the stalled turns had the mug upright but kept a few degrees of twist about the other axes
+    ROT_LATE = 40
+    YAW_BUDGET = 90  # steps in the approach before trying the other grasp yaw
+    SET_DOWN_EXTRA = 0.02  # m: phase 5 aims this far below the estimated support and stops on contact
 
     def _plan(self, c: Ctx) -> None:
         S, ids = self.S, c.ids
@@ -797,7 +811,9 @@ class Upright(ScriptedSkill):
         # (wrist at its joint limit), so the retry would fail the same way. S.fval = start yaw.
         first = S["t"][ids] == 0
         S["fval"][ids[first]] = ee_yaw(c.eq[first])
-        ref = S["fval"][ids] + np.pi * (S["retries"][ids] % 2)
+        # S.aux = extra yaw flips: phase 0 flips the yaw again when the hand cannot reach it (IsaacSim trace:
+        # 25/51 noisy timeouts sat above the mug in phase 0 after a retry, wrist at its limit for the +pi yaw)
+        ref = S["fval"][ids] + np.pi * ((S["retries"][ids] + S["aux"][ids]) % 2)
         yaw = nearest_sym_yaw(np.arctan2(u[:, 1], u[:, 0]), ref, np.pi)
         hover = o["top"] + 0.06
         gz = np.maximum(o["p"][:, 2], c.tz + 0.012)
@@ -806,6 +822,10 @@ class Upright(ScriptedSkill):
         m = ph == 0
         if m.any():
             self._hover_then(c, m, o["p"][:, :2], hover, 1, yaw=yaw, need_open=True, low_z=o["top"] + 0.03)
+            flip = m & (c.phase == 0) & (c.tp > self.YAW_BUDGET)
+            if flip.any():
+                S["aux"][ids[flip]] += 1
+                self._goto(c, flip, 0)
         m = ph == 1
         if m.any():
             c.tgt[m] = np.c_[o["p"][m, :2], gz[m]]
@@ -826,6 +846,7 @@ class Upright(ScriptedSkill):
             if ok.any():
                 self._set_held(ids[ok], o["j"][ok], c.ee[ok], c.eq[ok])
                 S["vec"][ids[ok]] = R[ok, :, 2]  # body axis at grasp
+                S["paux"][ids[ok]], S["qaux"][ids[ok]] = c.ee[ok], c.eq[ok]  # grasp pose (undo target)
                 S["lost"][ids[ok]] = False
             self._goto(c, ok, 3)
             self._goto(c, m & settled & ~ok, 7)
@@ -838,7 +859,7 @@ class Upright(ScriptedSkill):
             self._goto(c, m & (np.abs(c.ee[:, 2] - z) < 0.01), 4)
         # dropped while lifting / turning / lowering (measured on IsaacSim: the turn can shake the
         # object loose; without this the phase machine hung in phase 4/5 with closed empty fingers)
-        lost = (ph >= 3) & (ph <= 5) & S["lost"][ids]
+        lost = (((ph >= 3) & (ph <= 5)) | (ph == 10) | (ph == 11)) & S["lost"][ids]
         self._goto(c, lost, 7)
         ph = np.where(lost, 7, ph)
         m = ph == 4
@@ -853,12 +874,15 @@ class Upright(ScriptedSkill):
             c.tgt[m] = S["anchor"][e]
             c.grip[m] = -1.0
             c.rot_frac[m] = self.ROT_FRAC
+            c.rot_vmax[m] = self.ROT_VMAX
             c.need_hold[m] = True
             err = np.linalg.norm(quat_to_rotvec(quat_mul(qd, quat_conj(c.eq[m]))), axis=1)
             done = np.zeros(c.n, bool)
-            done[np.nonzero(m)[0]] = err < 0.04
-            # the turn does not converge (arm at a joint limit / in contact): drop it and retry
-            self._goto(c, m & ~done & (c.tp > self.ROT_BUDGET), 7)
+            level = np.abs(quat_to_mat(c.eq[m])[:, 2, 2]) < self.ROT_TOL_LATE  # hand axis ~horizontal
+            done[np.nonzero(m)[0]] = (err < self.ROT_TOL) | (level & (c.tp[m] > self.ROT_LATE))
+            # the turn does not converge (arm at a joint limit / in contact): turn back, set the object down
+            # where it was grasped (10, 11), then release and retry with the other grasp yaw (7)
+            self._goto(c, m & ~done & (c.tp > self.ROT_BUDGET), 10)
             S["vec"][ids[done]] = 0.0
             if done.any():  # remember the target orientation for the following phases
                 S["qanchor"][ids[done]] = qd[done[m]]
@@ -867,7 +891,10 @@ class Upright(ScriptedSkill):
             S["qanchor"][ids[done]] = qa
         m = ph == 5
         if m.any():
-            z = c.ee[:, 2] - (o["bot"] - (c.tz + 0.006))
+            # aim below the estimated support and stop on contact: the held object's bottom is predicted from a
+            # noisy grasp offset, and stopping on that estimate released it in the air (IsaacSim, noisy: 16/51
+            # timeouts ended with the mug tipped after phases 6-9)
+            z = c.ee[:, 2] - (o["bot"] - c.tz) - self.SET_DOWN_EXTRA
             c.tgt[m] = np.c_[S["anchor"][ids[m], :2], z[m]]
             c.q_des[m] = S["qanchor"][ids[m]]
             c.gain[m], c.vmax[m], c.grip[m] = 8.0, 0.3, -1.0
@@ -883,7 +910,7 @@ class Upright(ScriptedSkill):
             S["vec"][e, 1] = np.where(new | better, 0.0, S["vec"][e, 1] + 1.0)
             flat = np.zeros(c.n, bool)
             flat[m] = S["vec"][e, 1] >= 10
-            down = m & ((np.abs(o["bot"] - (c.tz + 0.006)) < 0.004) | (S["zstall"][ids] >= 5) | flat)
+            down = m & ((o["bot"] < c.tz - self.SET_DOWN_EXTRA + 0.004) | (S["zstall"][ids] >= 5) | flat)
             qa = S["qanchor"][ids[down]].copy()
             self._goto(c, down, 6)
             S["qanchor"][ids[down]] = qa
@@ -898,8 +925,31 @@ class Upright(ScriptedSkill):
             qa = S["qanchor"][ids[out]].copy()
             self._goto(c, out, 8)
             S["qanchor"][ids[out]] = qa
+        m = ph == 10  # undo the turn in place
+        if m.any():
+            e = ids[m]
+            c.tgt[m] = S["anchor"][e]
+            c.q_des[m] = S["qaux"][e]
+            c.rot_frac[m], c.rot_vmax[m] = self.ROT_FRAC, self.ROT_VMAX
+            c.grip[m] = -1.0
+            c.need_hold[m] = True
+            e10 = np.zeros(c.n)
+            e10[m] = np.linalg.norm(quat_to_rotvec(quat_mul(S["qaux"][e], quat_conj(c.eq[m]))), axis=1)
+            self._goto(c, m & ((e10 < 0.1) | (c.tp > 100)), 11)
+        m = ph == 11  # lower back to the grasp height before letting go
+        if m.any():
+            e = ids[m]
+            z11 = S["paux"][ids, 2] + 0.005
+            c.tgt[m] = np.c_[S["anchor"][e, :2], z11[m]]
+            c.q_des[m] = S["qaux"][e]
+            c.gain[m], c.vmax[m], c.grip[m] = 8.0, 0.3, -1.0
+            c.contact_ok[m], c.need_hold[m] = True, True
+            self._goto(c, m & ((np.abs(c.ee[:, 2] - z11) < 0.006) | (S["zstall"][ids] >= 5) | (c.tp > 80)), 7)
         m = ph == 7
         if m.any():
+            # opening: forget the held belief, else the estimate follows the hand, ``hover`` rises with it and the
+            # retry never starts (IsaacSim trace: 16/52 upright timeouts ended stuck here)
+            self._clear_held(ids[m & (S["held"][ids] >= 0)])
             c.tgt[m] = np.c_[c.ee[m, :2], hover[m]]
             c.grip[m] = 1.0
             c.q_des[m] = down_quat(ee_yaw(c.eq[m]))
