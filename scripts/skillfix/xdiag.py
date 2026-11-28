@@ -56,7 +56,7 @@ def make_event(kind: str, task: str, seed: int, max_steps: int) -> dict | None:
     raise ValueError(kind)
 
 
-def run_batch(sim, eps: list[dict], privileged: bool, max_steps: int, log) -> list[dict]:
+def run_batch(sim, eps: list[dict], privileged: bool, max_steps: int, log, upright: str = "all") -> list[dict]:
     """eps[k] runs in env slot k + 1 (slot 0 idles)."""
     from cove.envs.perception import PerceptionModel
 
@@ -73,8 +73,11 @@ def run_batch(sim, eps: list[dict], privileged: bool, max_steps: int, log) -> li
         t = e["task"]
         if t not in plans:
             obj = TASK_ARGS[t][0]
-            plans[t] = GreedyPlan(plan_for("mid", t) + [("upright", {"obj": obj})], lib)
             succ_expr[t] = task_success(scene.scene, t)
+            # upright policy: all = every task may stand a tipped object up; needed = only tasks whose success
+            # predicate requires upright(...); none = plan only
+            use = upright == "all" or (upright == "needed" and "upright(" in succ_expr[t])
+            plans[t] = GreedyPlan(plan_for("mid", t) + ([("upright", {"obj": obj})] if use else []), lib)
     task_of = np.array([e["task"] for e in eps])
     ev = [make_event(e["kind"], e["task"], e["seed"], max_steps) for e in eps]
     fired = np.array([x is None for x in ev])
@@ -137,7 +140,7 @@ def run_batch(sim, eps: list[dict], privileged: bool, max_steps: int, log) -> li
         j = obj_idx[e["task"]]
         o = TASK_ARGS[e["task"]][0]
         fin = {p: bool(check_batch(f"{p}({o})", st, scene)[s]) for p in ("upright", "tipped", "holding")}
-        out.append({**e, "privileged": privileged, "success": bool(success[k]), "success_step": int(success_step[k]),
+        out.append({**e, "privileged": privileged, "upright_policy": upright, "success": bool(success[k]), "success_step": int(success_step[k]),
                     "fired_step": int(fired_step[k]), "chunks": hist[k],
                     "final": {**fin, "obj_z": float(st.obj_pos[s, j, 2]),
                               "off_counter": bool(st.obj_pos[s, j, 2] < scene.table_z - 0.05)}})
@@ -155,6 +158,7 @@ def main(argv=None):
     ap.add_argument("--max_steps", type=int, default=900)
     ap.add_argument("--shuffle", type=int, default=0, help="nonzero: permute episode -> slot/batch (noise check)")
     ap.add_argument("--backend", default="isaac")
+    ap.add_argument("--upright", default="all", choices=("all", "needed", "none"))
     ap.add_argument("--json", default=None)
     a = ap.parse_args(argv)
     tasks = TASKS if a.tasks == "all" else tuple(a.tasks.split(","))
@@ -188,7 +192,7 @@ def main(argv=None):
         for mode in a.modes.split(","):
             for b0 in range(0, len(eps), a.batch):
                 chunk = eps[b0:b0 + a.batch]
-                r = run_batch(sim, chunk, mode == "priv", a.max_steps, pr)
+                r = run_batch(sim, chunk, mode == "priv", a.max_steps, pr, upright=a.upright)
                 res.extend(r)
                 dump()
                 pr(f"[{mode}] batch {b0 // a.batch} ({len(chunk)} eps) success {np.mean([x['success'] for x in r]):.2f} "
