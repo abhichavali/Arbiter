@@ -30,7 +30,7 @@ fi
 
 ${SSH} "${HOST}" "mkdir -p '${REMOTE_DIR}'"
 rsync -avz --delete --partial -e "${SSH}" \
-  --exclude '.venv/' --exclude 'runs/' --exclude 'runs_remote/' --exclude 'outputs/' --exclude 'checkpoints/' \
+  --exclude '.venv/' --exclude 'runs/' --exclude 'runs_remote/' --exclude 'remote_backup/' --exclude 'outputs/' --exclude 'checkpoints/' \
   --exclude '__pycache__/' --exclude '*.pyc' --exclude '.pytest_cache/' --exclude '*.egg-info/' \
   --exclude '.env' --exclude '.env.*' --exclude '*.npz' --exclude '*.pt' --exclude '*.safetensors' \
   "${ROOT}/" "${HOST}:${REMOTE_DIR}/"
