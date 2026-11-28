@@ -76,6 +76,8 @@ label:
 
 # Scripted plans per task: behaviour policy during collection, greedy follow-up during branching,
 # and the MockPlanner script. Skill names must exist in the library (missing ones are skipped).
+# round 2 option-set rule (cove/data/tasks.TaskContext.allows): upright(obj) only where the task's success needs it
+upright_policy: needed
 plans:
   # cove/skills default_library names; steps missing from a library are skipped (greedy picks the
   # latest applicable step, so e.g. the 5-skill test library still works with these plans).

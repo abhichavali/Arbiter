@@ -133,11 +133,12 @@ def mock_planner_factory(lib: SkillLibrary, ctx: TaskContext, goal: str, subgoal
     """MockPlanner scripted from the task plan; stage advances only on ``subgoal_reached``
     refreshes (driven by the Arbiter's goal_reached) -> no privileged stage selection."""
     names = {c.name for c in lib.cards()}
-    prog = [s for s in ctx.plan if s[0] in names]
-    rec = [s for s in ctx.recovery if s[0] in names]
+    allow = getattr(ctx, "allows", None)
+    prog = [s for s in ctx.plan if s[0] in names and (allow is None or allow(*s))]
+    rec = [s for s in ctx.recovery if s[0] in names and (allow is None or allow(*s))]
     script = [ScriptStage(sg, progress=list(prog), recovery=list(rec), checkpoints=[cp])
               for sg, cp in zip(subgoals, ctx.checkpoints)]
-    p = MockPlanner(lib.cards(), script, mode=mode, target_options=target_options, seed=seed)
+    p = MockPlanner(lib.cards(), script, mode=mode, target_options=target_options, seed=seed, allow=allow)
     p.reset(goal, vocab)
     return p
 

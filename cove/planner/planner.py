@@ -299,7 +299,8 @@ class MockPlanner:
     def __init__(self, skills: Sequence[SkillCard], script: Sequence[ScriptStage],
                  mode: str = "free", target_options: int = 30, max_options: int = 40,
                  max_candidates: int = 240, seed: int = 0,
-                 stage_fn: Callable[[PlanRequest], int] | None = None, latency_s: float = 0.0):
+                 stage_fn: Callable[[PlanRequest], int] | None = None, latency_s: float = 0.0,
+                 allow: Callable[[str, dict[str, Any]], bool] | None = None):
         if mode not in CONTINGENCY_MODES:
             raise ValueError(mode)
         self.skills = list(skills)
@@ -312,6 +313,7 @@ class MockPlanner:
         self.seed = seed
         self.stage_fn = stage_fn
         self.latency_s = latency_s
+        self.allow = allow  # option-set rule (skill, params) -> offered? (e.g. TaskContext.allows)
         self._mandatory = mandatory_candidates(self.skills)
         self.stage = 0
         self.goal = ""
@@ -320,6 +322,9 @@ class MockPlanner:
     def reset(self, goal: str, vocab: Sequence[VocabEntry]) -> None:
         self.goal = goal
         self.cands = enumerate_candidates(self.skills, vocab, self.max_candidates)
+        if self.allow is not None:
+            self.cands = CandidateSet([c for c in self.cands.candidates if self.allow(c.skill, c.params)],
+                                      self.cands.truncated)
         self.stage = 0
 
     def advance(self) -> None:

@@ -135,6 +135,8 @@ def option_pool(library: SkillLibrary, rec: StateRecord, meta: dict[str, Any], e
     def add(skill: str, params: dict[str, Any]) -> None:
         if skill == ESCALATE_SKILL or skill not in library:
             return
+        if not ctx.allows(skill, params):  # option-set rule (DataConfig.upright_policy)
+            return
         if library.card(skill).held_out and not held_ok:
             return  # never labeled outside held_out_splits (label.py drops them): do not pay for branching
         if not param_objects(params, [o.name for o in scene_objects]) <= set(present) and params:

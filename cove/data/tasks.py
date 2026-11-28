@@ -39,6 +39,16 @@ class TaskContext:
     task: TaskSpec  # unformatted (checkpoints are predicate DSL over object names)
     plan: list[Step]
     recovery: list[Step] = field(default_factory=list)
+    upright_policy: str = "all"  # see DataConfig.upright_policy
+
+    def allows(self, skill: str, params: dict) -> bool:
+        """Option-set rule: under ``upright_policy="needed"`` an ``upright(obj)`` option is offered (scripted,
+        filler or branched) only if the task's success predicate contains ``upright(obj)``."""
+        if self.upright_policy == "all" or skill != "upright":
+            return True
+        if self.upright_policy != "needed":
+            raise ValueError(f"upright_policy must be all | needed, got {self.upright_policy!r}")
+        return f"upright({params.get('obj')})" in self.task.success.replace(" ", "")
 
     @property
     def checkpoints(self) -> list[str]:
@@ -73,7 +83,8 @@ def task_context(cfg: DataConfig, task_name: str, scene: str | None = None) -> T
     sc = get_scene(scene or cfg.collect.scene)
     spec = sc.task(task_name)
     plan = cfg.plans.get(task_name, PlanSpec([]))
-    return TaskContext(spec, list(plan.steps), list(plan.recovery))
+    pol = getattr(cfg, "upright_policy", "all")
+    return TaskContext(spec, list(plan.steps), list(plan.recovery), pol)
 
 
 class GreedyPlan:
@@ -107,13 +118,13 @@ def make_planner(library: SkillLibrary, ctx: TaskContext, goal: str, subgoals: S
     """MockPlanner whose stage is set externally via the returned one-element holder."""
     cards = library.cards()
     names = {c.name for c in cards}
-    prog = [s for s in ctx.plan if s[0] in names]
-    rec = [s for s in ctx.recovery if s[0] in names]
+    prog = [s for s in ctx.plan if s[0] in names and ctx.allows(*s)]
+    rec = [s for s in ctx.recovery if s[0] in names and ctx.allows(*s)]
     script = [ScriptStage(sg, progress=list(prog), recovery=list(rec), checkpoints=[cp])
               for sg, cp in zip(subgoals, ctx.checkpoints)]
     holder = [0]
     planner = MockPlanner(cards, script, target_options=target_options, seed=seed,
-                          stage_fn=lambda req: holder[0])
+                          stage_fn=lambda req: holder[0], allow=ctx.allows)
     planner.reset(goal, vocab)
     return planner, holder
 

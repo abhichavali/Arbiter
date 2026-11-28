@@ -122,6 +122,11 @@ class DataConfig:
     library: str = "cove.skills.defaults:default_library"
     privileged_skills: bool = True
     level: str = "mid"  # skill abstraction level (cove.skills.levels): coarse | mid | fine
+    # Which options may stand an object back up (cove.data.tasks.TaskContext.allows): "all" = any upright(obj)
+    # grounding; "needed" (round 2) = only upright(obj) when the task's success predicate requires upright(obj).
+    # IsaacSim 2026-11-28: tipped() also fires for a cube lying on another face and upright on a cube mostly fails
+    # (stack_blocks tip 82 -> 118/128, block_to_shelf 80 -> 115/128 with "needed").
+    upright_policy: str = "all"
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
@@ -151,7 +156,8 @@ def config_from_dict(d: dict[str, Any]) -> DataConfig:
     cfg = DataConfig(collect=_fill(CollectConfig, d.get("collect")), branch=_fill(BranchConfig, d.get("branch")),
                      label=_fill(LabelConfig, d.get("label")), plans=plans_from_dict(d.get("plans")),
                      library=d.get("library", DataConfig.library),
-                     privileged_skills=bool(d.get("privileged_skills", True)))
+                     privileged_skills=bool(d.get("privileged_skills", True)),
+                     upright_policy=str(d.get("upright_policy", "all")))
     return apply_level(cfg, d.get("level", "mid"))
 
 
