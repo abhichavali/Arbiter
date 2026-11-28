@@ -39,6 +39,8 @@ def example_to_json(ex: LabeledExample, current_option_id: str | None = None) ->
 def example_from_json(line: str) -> tuple[LabeledExample, str | None]:
     d = json.loads(line)
     cur = d.pop("current_option_id", None)
+    d.pop("aux", None)  # v4a training-only targets, read by LabeledDataset(aux_names=...)
+    d.pop("proprio", None)  # v4b proprioception history, read by LabeledDataset when enabled
     d["options"] = [Option(**o) for o in d["options"]]
     d["q_hat"] = np.asarray(d["q_hat"], dtype=np.float32)
     for k in ("on_track", "goal_reached", "no_option"):
@@ -66,8 +68,11 @@ class LabeledDataset:
     """In-memory index over a JSONL file; frames loaded lazily (and cached as resized images)."""
 
     def __init__(self, jsonl: str | Path, prompt_cfg: PromptConfig = PromptConfig(), split: str | None = None,
-                 cache_images: bool = True):
+                 cache_images: bool = True, aux_names: Sequence[str] = ()):
         self.path = Path(jsonl)
+        self.aux_names = tuple(aux_names)
+        self.aux: list[tuple[np.ndarray, np.ndarray]] = []  # per item (targets, valid); empty if no aux_names
+        self.proprio: list[dict | None] = []  # v4b raw robot readings per item (rendered with noise in get())
         self.cfg = prompt_cfg
         self.items: list[tuple[LabeledExample, str | None]] = []
         for line in self.path.read_text().splitlines():
@@ -75,6 +80,13 @@ class LabeledDataset:
                 ex, cur = example_from_json(line)
                 if split is None or ex.split == split:
                     self.items.append((ex, cur))
+                    if prompt_cfg.proprio:
+                        self.proprio.append(json.loads(line).get("proprio"))
+                    if self.aux_names:
+                        a = json.loads(line).get("aux") or {}
+                        v = [a.get(k) for k in self.aux_names]
+                        self.aux.append((np.array([0.0 if x is None else float(x) for x in v], np.float32),
+                                         np.array([x is not None for x in v], bool)))
         self._cache: dict[str, list[np.ndarray]] = {}
         self.cache_images = cache_images
 
@@ -94,8 +106,18 @@ class LabeledDataset:
 
     def get(self, i: int, rng: np.random.Generator | None = None) -> tuple[ArbiterPrompt, PromptTargets]:
         ex, cur = self.items[i]
-        prompt = build_prompt_from_parts(ex.goal, ex.subgoal, self.images(ex), ex.options, cur, self.cfg, rng)
+        ptxt = None
+        if self.cfg.proprio:
+            from cove.data.proprio import proprio_text
+
+            pr = self.proprio[i]
+            if pr is not None:
+                ptxt = proprio_text(pr["w"], pr["ee"], pr["lags"], rng=rng)
+        prompt = build_prompt_from_parts(ex.goal, ex.subgoal, self.images(ex), ex.options, cur, self.cfg, rng,
+                                         proprio=ptxt)
         tgt = targets_for(prompt, ex.q_hat, ex.on_track, ex.goal_reached, ex.no_option, full_options=ex.options)
+        if self.aux_names:
+            tgt.aux, tgt.aux_valid = self.aux[i]
         return prompt, tgt
 
     def batches(self, batch_size: int, rng: np.random.Generator | None, shuffle: bool = True,

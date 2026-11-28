@@ -42,6 +42,7 @@ class HeadOutput:
     choice_mask: "torch.Tensor"  # (B, Kmax) bool
     yesno_logits: "torch.Tensor"  # (B, 3) float32 log-odds in YESNO order
     choice_affine: "torch.Tensor | None" = None  # (2,) [a, b] for sigmoid modes
+    aux_logits: "torch.Tensor | None" = None  # (B, A) training-only auxiliary log-odds (v4a); never used at deploy
 
 
 @dataclass
@@ -52,6 +53,8 @@ class TargetBatch:
     mask: "torch.Tensor"  # (B, Kmax) bool
     yesno: "torch.Tensor"  # (B, 3) in [0, 1]
     yesno_valid: "torch.Tensor | None" = None  # (B, 3) bool; e.g. on_track undefined if nothing runs
+    aux: "torch.Tensor | None" = None  # (B, A) privileged auxiliary targets in {0, 1} (training only)
+    aux_valid: "torch.Tensor | None" = None  # (B, A) bool
 
 
 def choice_scores(head: HeadOutput, q_mode: QMode):

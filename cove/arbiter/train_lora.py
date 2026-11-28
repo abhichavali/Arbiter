@@ -116,7 +116,43 @@ def build_model(cfg: dict, args) -> Any:
                                               q_mode=m.get("q_mode", "sigmoid"), cache_dir=m.get("cache_dir"))
     model.add_lora(r=lcfg.get("r", 16), alpha=lcfg.get("alpha", 32), dropout=lcfg.get("dropout", 0.05),
                    **({"target_modules": lcfg["target_modules"]} if "target_modules" in lcfg else {}))
+    aux_names = cfg.get("aux", {}).get("targets", [])
+    if aux_names:  # v4a: training-only privileged readout rows
+        model.add_aux_head(len(aux_names))
     return model
+
+
+def aux_eval(model, ds: LabeledDataset, batch_size: int) -> dict:
+    """v4a: per-target val accuracy / Brier / base rate of the training-only aux readout."""
+    import torch
+
+    if not ds.aux_names or getattr(model, "aux_head", None) is None:
+        return {}
+    was = model.training
+    model.eval()
+    P, Y, V = [], [], []
+    with torch.no_grad():
+        for prompts, tgt in ds.batches(batch_size, None, shuffle=False, augment=False):
+            head = model(model.encode(prompts))
+            P.append(torch.sigmoid(head.aux_logits.float()).cpu().numpy())
+            Y.append(tgt.aux.numpy())
+            V.append(tgt.aux_valid.numpy())
+    model.train(was)
+    P, Y, V = np.concatenate(P), np.concatenate(Y), np.concatenate(V)
+    out = {}
+    for j, k in enumerate(ds.aux_names):
+        v = V[:, j]
+        if v.sum() == 0:
+            continue
+        p, y = P[v, j], Y[v, j]
+        pos, neg = p[y > 0.5], p[y <= 0.5]
+        auc = float("nan")
+        if len(pos) and len(neg):  # Mann-Whitney AUC (ties count half)
+            auc = float(((pos[:, None] > neg[None]).sum() + 0.5 * (pos[:, None] == neg[None]).sum()) / (len(pos) * len(neg)))
+        out[k] = {"n": int(v.sum()), "acc": float(((p > 0.5) == (y > 0.5)).mean()), "auc": auc,
+                  "brier": float(((p - y) ** 2).mean()),
+                  "base_rate": float(y.mean()), "majority_acc": float(max(y.mean(), 1 - y.mean()))}
+    return out
 
 
 @dataclass
@@ -197,8 +233,9 @@ def train(cfg: dict, budget: dict, args, model=None) -> dict:
     rng = np.random.default_rng(seed)
     torch.manual_seed(seed)
     pcfg = prompt_config(cfg)
-    train_ds = LabeledDataset(args.train, pcfg)
-    val_ds = LabeledDataset(args.val, pcfg) if args.val else None
+    aux_names = cfg.get("aux", {}).get("targets", [])
+    train_ds = LabeledDataset(args.train, pcfg, aux_names=aux_names)
+    val_ds = LabeledDataset(args.val, pcfg, aux_names=aux_names) if args.val else None
     bs, accum = int(t_cfg.get("batch_size", 2)), int(t_cfg.get("grad_accum", 4))
     epochs = float(t_cfg.get("epochs", 1))
     max_steps = t_cfg.get("max_steps")
@@ -223,9 +260,13 @@ def train(cfg: dict, budget: dict, args, model=None) -> dict:
     on_cuda = getattr(dev, "type", "cpu") == "cuda"
     if t_cfg.get("gradient_checkpointing", True):
         model.enable_gradient_checkpointing()
-    params = [p for n, p in model.named_parameters() if p.requires_grad and "choice_affine" not in n]
+    params = [p for n, p in model.named_parameters()
+              if p.requires_grad and "choice_affine" not in n and not n.startswith("aux_head.")]
     groups = [{"params": params, "lr": float(t_cfg.get("lr", 1e-4)),
                "weight_decay": float(t_cfg.get("weight_decay", 0.0))}]
+    if getattr(model, "aux_head", None) is not None:
+        groups.append({"params": list(model.aux_head.parameters()), "lr": float(t_cfg.get("aux_lr", 1e-3)),
+                       "weight_decay": 0.0})
     if getattr(model, "choice_affine", None) is not None and model.choice_affine.requires_grad:
         groups.append({"params": [model.choice_affine], "lr": float(t_cfg.get("affine_lr", 1e-2)), "weight_decay": 0.0})
     opt = torch.optim.AdamW(groups)
@@ -318,7 +359,17 @@ def train(cfg: dict, budget: dict, args, model=None) -> dict:
                     model.train()
                     st.history.append({"step": st.step, "val_brier": met["brier_total"],
                                        "val_top1": met["choice"]["top1"]})
+                    if aux_names:
+                        st.history[-1]["aux"] = {k: {"acc": round(v["acc"], 3), "auc": round(v["auc"], 3),
+                                                     "base": round(v["majority_acc"], 3)}
+                                                 for k, v in aux_eval(model, val_ds, bs).items()}
                     print(f"[train_lora] val {st.history[-1]}")
+                    log_f.write(json.dumps({"val": True, **st.history[-1]}) + "\n")  # val curve in train_log.jsonl
+                    log_f.flush()
+                    best = min((h["val_brier"] for h in st.history[:-1]), default=float("inf"))
+                    if st.history[-1]["val_brier"] < best:  # keep the best-on-val adapter (selection, not training)
+                        model.save_lora(out / "best")
+                        (out / "best" / "best_step.json").write_text(json.dumps(st.history[-1]))
                 if st.gpu_seconds / 3600 >= cap_h:
                     print(f"[train_lora] hit GPU-hour cap {cap_h}; checkpointing and stopping (ask the user).")
                     stop["flag"] = True
@@ -371,6 +422,10 @@ def train(cfg: dict, budget: dict, args, model=None) -> dict:
                                                                      "temperatures": temps}, indent=2))
         result.update(val_uncal=met0["brier_total"], val_top1=met1["choice"]["top1"], temps=temps,
                       val_ece_choice=met1["choice"]["ece"])
+        if aux_names:
+            aux_met = aux_eval(model, val_ds, bs)
+            (out / "final" / "aux_val_metrics.json").write_text(json.dumps(aux_met, indent=2))
+            result["aux_val"] = aux_met
     result["checkpoint"] = str(final)
     print(f"[train_lora] done {result}")
     return result

@@ -18,10 +18,11 @@ class LossWeights:
     on_track: float = 0.5
     goal_reached: float = 0.5
     no_option: float = 0.5
+    aux: float = 0.0  # training-only privileged auxiliary targets (v4a); Brier like the others
 
     def as_dict(self) -> dict[str, float]:
         return {"choice": self.choice, "on_track": self.on_track, "goal_reached": self.goal_reached,
-                "no_option": self.no_option}
+                "no_option": self.no_option, "aux": self.aux}
 
 
 @dataclass
@@ -46,6 +47,11 @@ def brier_terms(head: HeadOutput, tgt: TargetBatch, q_mode: QMode, temps: dict[s
     for j, k in enumerate(YESNO):
         n = yv[:, j].sum()
         out[k] = yse[:, j].sum() / n if n > 0 else None
+    if head.aux_logits is not None and tgt.aux is not None:
+        av = tgt.aux_valid.to(yn.device).float()
+        pa = torch.sigmoid(head.aux_logits.float())
+        n = av.sum()
+        out["aux"] = (((pa - tgt.aux.to(yn.device).float()) ** 2) * av).sum() / n if n > 0 else None
     return out
 
 
@@ -78,5 +84,9 @@ def collate_targets(targets, Kmax: int | None = None) -> TargetBatch:
         mask[i, : len(t.q)] = True
     yn = np.stack([t.yesno for t in targets]).astype(np.float32)
     yv = np.stack([t.yesno_valid for t in targets])
+    aux = aux_v = None
+    if targets and all(t.aux is not None for t in targets):
+        aux = torch.from_numpy(np.stack([t.aux for t in targets]).astype(np.float32))
+        aux_v = torch.from_numpy(np.stack([t.aux_valid for t in targets]))
     return TargetBatch(q=torch.from_numpy(q), mask=torch.from_numpy(mask), yesno=torch.from_numpy(yn),
-                       yesno_valid=torch.from_numpy(yv))
+                       yesno_valid=torch.from_numpy(yv), aux=aux, aux_valid=aux_v)
