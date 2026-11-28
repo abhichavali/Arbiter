@@ -369,7 +369,10 @@ class ScriptedSkill:
         hz = aabb_half(self.size[j], q)[:, 2]
         d = p - obs.ee_pos
         w = obs.gripper_width
-        held = (w > CLOSED_W) & (w < gw + 0.008) & (np.linalg.norm(d[:, :2], axis=1) < 0.04) & \
+        # width margin below the holding predicate's (gw + 0.004): a chunk that ends on ``~holding`` (upright,
+        # place_in, release) hands over fingers just past gw + 0.004; with gw + 0.008 the next skill believed it
+        # still held the object and chased its hand-predicted pose until timeout (noisy state only; 2026-11-28)
+        held = (w > CLOSED_W) & (w < gw + 0.002) & (np.linalg.norm(d[:, :2], axis=1) < 0.04) & \
                (np.abs(d[:, 2]) < hz + 0.02)
         self._set_held(ids[held], j[held], obs.ee_pos[held], obs.ee_quat[held])
 
