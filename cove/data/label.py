@@ -16,6 +16,9 @@ from the option start until the final progress level was first reached):
                 + w_h * clip01(dh_i / u) * gamma ** (t_i / t_ref) )                   otherwise
     q_hat[k] = mean_i v_i                                (defaults w_s=.3, w_c=.35, w_h=.35, gamma=.5, t_ref=200)
 
+    no-progress rule (``no_progress_success_credit`` = k, default 1 = off): s_i <- k * s_i when
+                      dc_i <= eps and dh_i <= eps (the chunk reached its own done_when but the task did not move)
+
     escalate_replan:  q_hat = no_option (it is the right call exactly when nothing fits)
     retreat_and_hold: branched like any skill if in the library, else ``safe_default_q``
 
@@ -81,6 +84,10 @@ def rollout_values(br: BranchResult, cfg: LabelConfig, n_stages: int | None = No
         steps = np.asarray(br.steps, dtype=float)
         noop = (steps <= getattr(cfg, "noop_steps", 6)) & (dc <= 1e-9)
         s = np.where(noop, s * cfg.noop_success_credit, s)
+    kp = getattr(cfg, "no_progress_success_credit", 1.0)
+    if kp != 1.0:  # no progress in the chunk nor by the end of the follow-up: its own done_when earns (almost) nothing
+        nop = (dc <= cfg.regress_eps) & (dh <= cfg.regress_eps)
+        s = np.where(nop, s * kp, s)
     v = (cfg.w_success * s + cfg.w_chunk * np.clip(dc / u, 0, 1)
          + cfg.w_horizon * np.clip(dh / u, 0, 1) * cfg.gamma ** (t / cfg.t_ref))
     v = np.where((dc < -cfg.regress_eps) | (dh < -cfg.regress_eps), 0.0, v)

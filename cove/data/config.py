@@ -82,6 +82,11 @@ class LabelConfig:
     # between real progress options and trivially-done ones (back_off / release / reach_above when already there).
     noop_success_credit: float = 1.0
     noop_steps: int = 6
+    # A rollout that made NO task progress at all (chunk delta dc <= regress_eps AND chunk + follow-up delta
+    # dh <= regress_eps) gets its success term scaled by this, whatever its length (1.0 = off, the old formula;
+    # 0.0 = a skill that only reaches its own done_when earns nothing). Targets the regrasp loop (a regrasp that
+    # ends holding & lifted but never moves the task on) and grasp-on-tipped-mug under the round-2 checkpoint.
+    no_progress_success_credit: float = 1.0
     # on_track
     on_track_margin: float = 0.1
     on_track_abs: float = 0.3
