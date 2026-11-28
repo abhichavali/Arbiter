@@ -263,6 +263,26 @@ class _Env:
     chunk_steps: list[int] = field(default_factory=list)  # durations of finished / interrupted chunks
     starts: list[tuple[int, tuple]] = field(default_factory=list)  # (step, option key) per start
     n_options: list[int] = field(default_factory=list)
+    proprio_hist: deque = field(default_factory=lambda: deque(maxlen=16))  # (t, ee_pos, gripper_width) per frame
+
+
+PROPRIO_LAGS = (36, 18, 0)  # control steps before now (6 and 3 Arbiter ticks earlier, and now) -- v4b
+
+
+def proprio_for(env: "_Env", t: int) -> str | None:
+    """v4b: the robot's own readings (gripper width, TCP position) as coarse noisy text; see cove.data.proprio."""
+    from cove.data.proprio import proprio_text
+
+    h = list(env.proprio_hist)
+    if not h:
+        return None
+    ws, ps, lags = [], [], []
+    for lag in PROPRIO_LAGS:
+        cand = [x for x in h if x[0] <= t - lag] or [h[0]]
+        s, p, w = cand[-1]
+        ws.append(w), ps.append(p), lags.append(t - s)
+    rng = np.random.default_rng((int(env.spec.seed) * 1000003 + int(t)) % (2 ** 32))
+    return proprio_text(ws, ps, [int(round(x / 6)) * 6 for x in lags], rng=rng)
 
 
 @dataclass
@@ -364,6 +384,7 @@ def run_batch(sim: SimBackend, library: SkillLibrary, episodes: Sequence[EvalEpi
                 if cfg.corruption is not None:
                     f = corrupt(f, cfg.corruption[0], int(cfg.corruption[1]), seed=envs[e].spec.seed * 7919 + t)
                 envs[e].frames.append(f)
+                envs[e].proprio_hist.append((t, np.asarray(st.ee_pos[e], float).copy(), float(st.gripper_width[e])))
         # ---- DAgger state recording (visited states of the acting policy) ----
         if cfg.record_root and t % cfg.arbiter_every == 0:
             _record_states(timed, envs, active, t, cfg, perc)
@@ -534,7 +555,8 @@ def _tick(sim, envs: list[_Env], active: list[int], t: int, tick: int, st, metho
             continue
         os_ = env.planner.current
         cur = env.switcher.state.current_id if (env.running is not None or env.pending is not None) else None
-        xs[e] = ArbiterInput(env.goal, os_.subgoal, list(env.frames), list(os_.options), cur)
+        xs[e] = ArbiterInput(env.goal, os_.subgoal, list(env.frames), list(os_.options), cur,
+                             proprio=proprio_for(env, t))
         env.n_options.append(len(os_.options))
     # ---- decide (batched where the arbiter supports it and is shared) ----
     outs: dict[int, ArbiterOutput] = {}

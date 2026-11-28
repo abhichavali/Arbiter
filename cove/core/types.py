@@ -241,6 +241,9 @@ class ArbiterInput:
     frames: list[Frames]  # last N instants, oldest first, each B=1
     options: list[Option]
     current_option_id: str | None = None
+    # v4b: the robot's OWN readings as short text (gripper width + TCP position history, cove.data.proprio);
+    # rendered only when PromptConfig.proprio is set. Never object/target/contact information.
+    proprio: str | None = None
 
 
 @dataclass

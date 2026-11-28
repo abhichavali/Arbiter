@@ -28,6 +28,7 @@ def main() -> int:
     ap.add_argument("--frames-dir", default=None, help="re-rendered <state_id>.npz (rerender_states.py)")
     ap.add_argument("--crop", default=None, help="y0,x0,y1,x1 fractions: extra workspace crop image")
     ap.add_argument("--earlier", action="store_true", help="also the left eye of the earliest stored instant")
+    ap.add_argument("--gripper", action="store_true", help="VARIANT: give the judge the robot's finger width (text)")
     ap.add_argument("--ids-from", default=None, help="score exactly the states of a previous run's JSON")
     a = ap.parse_args()
     from cove.data.branch import BranchCache
@@ -68,7 +69,9 @@ def main() -> int:
         from cove.envs.scenes import get_scene
 
         spec = spec_from_config(get_scene(cfg.collect.scene))
-        ci = load_snapshot(lay.p(rec.snapshot_path)).payload["color_idx"]
+        snap_payload = load_snapshot(lay.p(rec.snapshot_path)).payload
+        ci = snap_payload["color_idx"]
+        gw = float(np.asarray(snap_payload["joint_pos"], float)[7:9].sum()) if a.gripper else None
         desc = {o.name: o.describe(int(ci[i])) for i, o in enumerate(spec.objects)}  # episode colours (as in eval)
         try:
             ft = ctx.task.format(desc)
@@ -90,7 +93,8 @@ def main() -> int:
             z = np.load(Path(a.frames_dir) / f"{rec.state_id}.npz")
             fr = Frames(z["head_left"], z["head_right"], None, None)
         prev = by_ep_prev.get(rec.episode_id) if a.prev == "prior" else None
-        pred, c, m = judge.judge(fr, rec.goal, spec_sg, prev, rec.current_skill, tag="offline", earlier=early)
+        pred, c, m = judge.judge(fr, rec.goal, spec_sg, prev, rec.current_skill, tag="offline", earlier=early,
+                                  gripper_width=gw)
         by_ep_prev[rec.episode_id] = pred if pred is not None else (prev or 0)
         conf[(true, pred)] += 1
         out.append({"state_id": rec.state_id, "task": meta["task"], "disturbance": rec.disturbance, "true": true,

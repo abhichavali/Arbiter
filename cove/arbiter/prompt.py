@@ -90,6 +90,8 @@ class PromptConfig:
     # packed readout only: "full" (the per-question wording, one block per check) or "terse" (short checks
     # and choice question; ~40% fewer text tokens). Fine-tune only; fix it before training a LoRA.
     packed_style: str = "full"
+    # v4b: add one "Robot:" line (own gripper width + TCP position history) to the State block
+    proprio: bool = False
     # training augmentation
     subset_min: int = 4
     subset_max: int = 32
@@ -175,13 +177,15 @@ def option_text(o: Option, include_done_when: bool = True) -> str:
 
 
 def state_text(goal: str, subgoal: str, current: Option | None, n_instants: int, stereo: bool,
-               option_list: Sequence[str] | None = None) -> str:
+               option_list: Sequence[str] | None = None, proprio: str | None = None) -> str:
     lines = [
         f"Goal: {goal}",
         f"Subgoal: {subgoal}",
         "Currently running: " + (option_text(current) if current is not None else "nothing"),
         f"Frames: {n_instants} instant(s), oldest first" + (", each a left/right stereo pair." if stereo else "."),
     ]
+    if proprio:
+        lines.append(proprio)
     if option_list:
         lines.append("Available options:")
         lines.extend(f"- {t}" for t in option_list)
@@ -254,12 +258,13 @@ def choose_presentation(options: Sequence[Option], cfg: PromptConfig, rng: np.ra
 def build_prompt(x: ArbiterInput, cfg: PromptConfig = PromptConfig(),
                  rng: np.random.Generator | None = None) -> ArbiterPrompt:
     images = frames_to_images(x.frames, cfg)
-    return build_prompt_from_parts(x.goal, x.subgoal, images, x.options, x.current_option_id, cfg, rng)
+    return build_prompt_from_parts(x.goal, x.subgoal, images, x.options, x.current_option_id, cfg, rng,
+                                   proprio=x.proprio if cfg.proprio else None)
 
 
 def build_prompt_from_parts(goal: str, subgoal: str, images: list[np.ndarray], options: Sequence[Option],
                             current_option_id: str | None, cfg: PromptConfig,
-                            rng: np.random.Generator | None = None) -> ArbiterPrompt:
+                            rng: np.random.Generator | None = None, proprio: str | None = None) -> ArbiterPrompt:
     if not options:
         raise ValueError("ArbiterInput has no options")
     perm = choose_presentation(options, cfg, rng, current_option_id)
@@ -267,9 +272,10 @@ def build_prompt_from_parts(goal: str, subgoal: str, images: list[np.ndarray], o
     current = next((o for o in options if o.id == current_option_id), None)
     texts = [option_text(o, cfg.include_done_when) for o in shown]
     n_inst = len(images) // (2 if cfg.stereo else 1) if images else 0
-    base_state = state_text(goal, subgoal, current, n_inst, cfg.stereo)
+    proprio = proprio if cfg.proprio else None
+    base_state = state_text(goal, subgoal, current, n_inst, cfg.stereo, proprio=proprio)
     list_state = state_text(goal, subgoal, current, n_inst, cfg.stereo,
-                            option_list=texts if cfg.include_option_list_in_noul else None)
+                            option_list=texts if cfg.include_option_list_in_noul else None, proprio=proprio)
     qs = [Question("choice", "choice", CHOICE_INSTRUCTIONS, texts, base_state)]
     for key in YESNO:
         instr, f, t = YESNO_QUESTIONS[key]
@@ -324,6 +330,8 @@ class PromptTargets:
     q: np.ndarray  # (K,)
     yesno: np.ndarray  # (3,) YESNO order
     yesno_valid: np.ndarray  # (3,) bool
+    aux: "np.ndarray | None" = None  # (A,) privileged auxiliary targets (training only, v4a)
+    aux_valid: "np.ndarray | None" = None  # (A,) bool
 
 
 def targets_for(prompt: ArbiterPrompt, q_hat: np.ndarray, on_track: float, goal_reached: float,
