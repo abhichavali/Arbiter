@@ -39,14 +39,22 @@ def eval_env(tmp_path_factory):
     root = copy_dataset(d / "ds")
     over = deep_merge(FAST, {"data_root": root, "tasks": ["put_mug_in_bin", "stack_blocks", "mug_on_plate",
                                                           "block_to_shelf"]})
-    return make_env(load_eval_config(smoke=True, overrides=over), "mock", d / "out", log=lambda s: None)
+    return make_env(load_eval_config("configs/round2/eval.yaml", smoke=True, overrides=over), "mock", d / "out",
+                    log=lambda s: None)
 
 
 KINDS = ["slip", "push", "tip", "move_target", "ee_bump"]
 
 
 def test_eval_config_selects_crossed(eval_env):
+    from cove.eval.experiments import load_eval_config
+
     assert eval_env.cfg["episode_design"] == "crossed"
+    assert eval_env.cfg["data_config"] == "configs/round2/data.yaml"
+    assert eval_env.data_cfg.upright_policy == "orientable" and eval_env.data_cfg.collect.design == "crossed"
+    assert "episode_design" not in load_eval_config()  # tonight's configs/eval.yaml: legacy rotation
+    r2 = load_eval_config("configs/round2/eval.yaml")
+    assert r2["episodes"]["test"] % 20 == 0 and r2["episodes"]["test_heldout_layout"] % 20 == 0
 
 
 def test_make_episodes_crossed_counts_equal(eval_env):
@@ -75,8 +83,10 @@ def test_collect_crossed_counts_equal():
     from cove.data.collect import episode_specs
     from cove.data.config import load_config
 
-    cfg = load_config()
+    assert load_config("configs/data.yaml").collect.design == "random"  # tonight's config unchanged
+    cfg = load_config("configs/round2/data.yaml")
     assert cfg.collect.design == "crossed" and cfg.collect.crossed_none
+    assert all(v % 24 == 0 for v in cfg.collect.episodes.values())
     T = len([t for t in cfg.collect.tasks if t in cfg.plans])
     K = 1 + len(cfg.collect.disturb_kinds)
     n = 3 * T * K
@@ -94,7 +104,18 @@ def test_collect_random_design_unchanged():
     from cove.data.collect import episode_specs
     from cove.data.config import load_config
 
-    cfg = load_config()
-    cfg = dataclasses.replace(cfg, collect=dataclasses.replace(cfg.collect, design="random"))
+    cfg = load_config("configs/data.yaml")
     tasks = [t for t in cfg.collect.tasks if t in cfg.plans]
     assert all(s.kind is None and s.task == tasks[s.seed % len(tasks)] for s in episode_specs(cfg))
+
+
+def test_round2_counts_exactly_balanced():
+    from cove.data.collect import episode_specs
+    from cove.data.config import load_config
+
+    cfg = load_config("configs/round2/data.yaml")
+    sp = episode_specs(cfg)
+    kinds = {"none", *cfg.collect.disturb_kinds}
+    for split, m in (("train", 6), ("val", 1), ("test", 1)):
+        cnt = collections.Counter((s.task, s.kind) for s in sp if s.split == split)
+        assert len(cnt) == 24 and set(cnt.values()) == {m} and {k for _, k in cnt} == kinds

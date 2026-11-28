@@ -40,15 +40,23 @@ class TaskContext:
     plan: list[Step]
     recovery: list[Step] = field(default_factory=list)
     upright_policy: str = "all"  # see DataConfig.upright_policy
+    orientable_objects: frozenset[str] = frozenset()  # scene objects whose upright orientation matters (mugs)
 
     def allows(self, skill: str, params: dict) -> bool:
-        """Option-set rule: under ``upright_policy="needed"`` an ``upright(obj)`` option is offered (scripted,
-        filler or branched) only if the task's success predicate contains ``upright(obj)``."""
+        """Option-set rule for ``upright(obj)`` (scripted, filler and branched options alike):
+        all        any grounding;
+        needed     only if the task's success predicate contains ``upright(obj)``;
+        orientable only if ``obj`` is an orientable object (category in ORIENTABLE_CATEGORIES, e.g. a mug) that
+                   the task's checkpoints mention: mugs on every mug task, never cubes."""
         if self.upright_policy == "all" or skill != "upright":
             return True
-        if self.upright_policy != "needed":
-            raise ValueError(f"upright_policy must be all | needed, got {self.upright_policy!r}")
-        return f"upright({params.get('obj')})" in self.task.success.replace(" ", "")
+        obj = params.get("obj")
+        if self.upright_policy == "needed":
+            return f"upright({obj})" in self.task.success.replace(" ", "")
+        if self.upright_policy == "orientable":
+            mentioned = set().union(*(object_names(c) for c in self.checkpoints)) if self.checkpoints else set()
+            return obj in self.orientable_objects and obj in mentioned
+        raise ValueError(f"upright_policy must be all | needed | orientable, got {self.upright_policy!r}")
 
     @property
     def checkpoints(self) -> list[str]:
@@ -79,12 +87,19 @@ class TaskContext:
         return out
 
 
+# Object categories with a physically meaningful upright orientation (an open top that must face up). Cubes and
+# other boxes are excluded: tipped() also fires for a cube lying on another face, and IsaacSim 2026-11-28 showed
+# upright on cubes mostly fails (stack_blocks tip 82 -> 118/128, block_to_shelf 80 -> 115/128 without it).
+ORIENTABLE_CATEGORIES = frozenset({"mug", "cup", "glass", "bottle", "jar", "can", "vase"})
+
+
 def task_context(cfg: DataConfig, task_name: str, scene: str | None = None) -> TaskContext:
     sc = get_scene(scene or cfg.collect.scene)
     spec = sc.task(task_name)
     plan = cfg.plans.get(task_name, PlanSpec([]))
     pol = getattr(cfg, "upright_policy", "all")
-    return TaskContext(spec, list(plan.steps), list(plan.recovery), pol)
+    orient = frozenset(o.name for o in sc.objects if o.category in ORIENTABLE_CATEGORIES)
+    return TaskContext(spec, list(plan.steps), list(plan.recovery), pol, orient)
 
 
 class GreedyPlan:

@@ -22,8 +22,6 @@ collect:
   interrupt_prob: 0.03             # per tick
   disturb_prob: 0.85               # per episode
   disturb_kinds: [slip, push, tip, move_target, ee_bump]
-  design: crossed                  # round 2: (task, kind) from cove/core/design.episode_cell per split index, kinds =
-  crossed_none: true               #   [none] + disturb_kinds (6 cells per task; disturb_prob unused); "random" = old
   disturb_tick_range: [4, 40]
   disturbed_window_ticks: 10
   planner_period_ticks: 12         # ~1.5 s planner refresh => stale subgoals (goal_reached positives)
@@ -76,8 +74,6 @@ label:
 
 # Scripted plans per task: behaviour policy during collection, greedy follow-up during branching,
 # and the MockPlanner script. Skill names must exist in the library (missing ones are skipped).
-# round 2 option-set rule (cove/data/tasks.TaskContext.allows): upright(obj) only where the task's success needs it
-upright_policy: needed
 plans:
   # cove/skills default_library names; steps missing from a library are skipped (greedy picks the
   # latest applicable step, so e.g. the 5-skill test library still works with these plans).

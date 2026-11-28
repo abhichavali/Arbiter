@@ -19,8 +19,24 @@ def _cfg(policy):
     return dataclasses.replace(load_config(), upright_policy=policy)
 
 
-def test_config_selects_needed():
-    assert load_config().upright_policy == "needed"
+def test_configs_select_policy():
+    assert load_config("configs/data.yaml").upright_policy == "all"  # tonight's config: unchanged behaviour
+    assert load_config("configs/round2/data.yaml").upright_policy == "orientable"
+
+
+def test_env_var_selects_round2(monkeypatch):
+    monkeypatch.setenv("COVE_DATA_CONFIG", "configs/round2/data.yaml")
+    assert load_config().upright_policy == "orientable"
+
+
+@pytest.mark.parametrize("task,obj,ok", [("mug_on_plate", "mug_0", True), ("put_mug_in_bin", "mug_0", True),
+                                         ("stack_blocks", "block_0", False), ("stack_blocks", "block_1", False),
+                                         ("block_to_shelf", "block_1", False),
+                                         ("stack_blocks", "mug_0", False),  # a mug the task never mentions
+                                         ("put_mug_in_bin", "mug_1", False), ("put_mug_in_bin", "block_0", False)])
+def test_orientable(task, obj, ok):
+    assert task_context(_cfg("orientable"), task).allows("upright", {"obj": obj}) is ok
+    assert task_context(_cfg("orientable"), task).allows("grasp", {"obj": obj}) is True
 
 
 @pytest.mark.parametrize("task,obj,needed", [("mug_on_plate", "mug_0", True), ("put_mug_in_bin", "mug_0", False),
@@ -39,7 +55,7 @@ def test_bad_policy_raises():
         task_context(_cfg("sometimes"), "stack_blocks").allows("upright", {"obj": "block_0"})
 
 
-@pytest.mark.parametrize("policy", ["needed", "all"])
+@pytest.mark.parametrize("policy", ["needed", "orientable", "all"])
 @pytest.mark.parametrize("task", TASKS)
 def test_option_sets(policy, task):
     cfg = _cfg(policy)
@@ -58,5 +74,7 @@ def test_option_sets(policy, task):
             ups |= {o.params.get("obj") for o in os_.options if o.skill == "upright"}
     if policy == "needed":
         assert ups == ({"mug_0"} if task == "mug_on_plate" else set())
+    elif policy == "orientable":
+        assert ups == ({"mug_0"} if task in ("mug_on_plate", "put_mug_in_bin") else set())
     else:
         assert len(ups) >= 2  # fillers offer upright for several objects without the rule

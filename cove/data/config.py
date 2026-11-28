@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -128,7 +129,9 @@ class DataConfig:
     privileged_skills: bool = True
     level: str = "mid"  # skill abstraction level (cove.skills.levels): coarse | mid | fine
     # Which options may stand an object back up (cove.data.tasks.TaskContext.allows): "all" = any upright(obj)
-    # grounding; "needed" (round 2) = only upright(obj) when the task's success predicate requires upright(obj).
+    # grounding; "needed" = only upright(obj) when the task's success predicate requires upright(obj);
+    # "orientable" (round 2) = only for orientable objects (mugs, cove.data.tasks.ORIENTABLE_CATEGORIES) that the
+    # task's checkpoints mention, so put_mug_in_bin keeps upright(mug_0) and cubes never get it.
     # IsaacSim 2026-11-28: tipped() also fires for a cube lying on another face and upright on a cube mostly fails
     # (stack_blocks tip 82 -> 118/128, block_to_shelf 80 -> 115/128 with "needed").
     upright_policy: str = "all"
@@ -180,8 +183,14 @@ def apply_level(cfg: DataConfig, level: str | None) -> DataConfig:
 
 
 def load_config(path: str | Path | None = None) -> DataConfig:
+    """``path`` or, if None, ``$COVE_DATA_CONFIG`` (round 2: configs/round2/data.yaml) or configs/data.yaml.
+    Relative paths resolve against the repo root."""
+    root = Path(__file__).resolve().parents[2]
     if path is None:
-        path = Path(__file__).resolve().parents[2] / "configs" / "data.yaml"
+        path = os.environ.get("COVE_DATA_CONFIG") or root / "configs" / "data.yaml"
+    path = Path(path)
+    if not path.is_absolute() and not path.exists():
+        path = root / path
     return config_from_dict(yaml.safe_load(Path(path).read_text()) or {})
 
 

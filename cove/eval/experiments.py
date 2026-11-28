@@ -84,6 +84,8 @@ def deep_merge(a: dict, b: dict) -> dict:
 
 def load_eval_config(path: str | Path | None = None, smoke: bool = False, overrides: dict | None = None) -> dict:
     p = Path(path) if path else REPO / "configs" / "eval.yaml"
+    if not p.is_absolute() and not p.exists():
+        p = REPO / p  # e.g. configs/round2/eval.yaml from any working directory
     cfg = yaml.safe_load(p.read_text()) or {}
     sm = cfg.pop("smoke", {})
     if smoke:
@@ -151,7 +153,7 @@ def make_env(cfg: dict, backend: str, out: str | Path, log: Callable[[str], None
     from .levels import data_cfg_for, library_for
 
     level = cfg.get("level")
-    data_cfg = data_cfg_for(load_config(), level)
+    data_cfg = data_cfg_for(load_config(cfg.get("data_config")), level)  # round 2: configs/round2/data.yaml
     if cfg.get("privileged_skills") is not None:
         data_cfg = dataclasses.replace(data_cfg, privileged_skills=bool(cfg["privileged_skills"]))
     if cfg.get("label_overrides"):  # sweep knob: q-hat label formula (cove/data LabelConfig fields)
