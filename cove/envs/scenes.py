@@ -230,7 +230,9 @@ COUNTER = SceneConfig(
             Subgoal("Place the {block_0} on the {block_1}.", "on(block_0,block_1) & ~holding(any)"),
         )),
         TaskSpec("mug_on_plate", "Put the {mug_0} upright on the plate.", (
-            Subgoal("Grasp the {mug_0}.", "holding(mug_0)"),
+            # ~tipped: a lying mug held across its body satisfied "holding" and advanced the stage although no
+            # single option can then finish the task (skillfix branch, 2026-11-28; pending coordinator decision)
+            Subgoal("Grasp the {mug_0}.", "holding(mug_0) & ~tipped(mug_0)"),
             Subgoal("Place the {mug_0} on the plate.", "on(mug_0,plate_0) & upright(mug_0) & ~holding(any)"),
         )),
         TaskSpec("block_to_shelf", "Move the {block_1} to the shelf zone.", (
