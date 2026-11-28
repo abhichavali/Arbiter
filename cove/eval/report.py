@@ -319,8 +319,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--template", action="store_true")
     ap.add_argument("--out", default=str(REPO / "RESULTS.md"))
     ap.add_argument("--config", default=None)
+    ap.add_argument("--manual-gates", default=str(REPO / "docs" / "gates_manual.json"),
+                    help="gates measured outside the result schema (scripts/remote/gate_sources.py)")
     a = ap.parse_args(argv)
-    gcfg = load_eval_config(a.config).get("gates", {})
+    gcfg = dict(load_eval_config(a.config).get("gates", {}))
+    if a.manual_gates and Path(a.manual_gates).exists():
+        import json
+
+        gcfg["_manual_rows"] = json.loads(Path(a.manual_gates).read_text())["rows"]
     text, refused = build([] if a.template else a.results, gcfg)
     text = keep_notes(text, Path(a.out))
     for p, why in refused:

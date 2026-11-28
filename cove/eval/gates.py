@@ -130,7 +130,23 @@ def apply_sweeps(rows: list[dict], sweeps: dict[str, dict] | None, allow_mock: b
 
 def evaluate_gates(results: dict[str, dict], gcfg: dict, allow_mock: bool = False,
                    sweeps: dict[str, dict] | None = None) -> list[dict]:
-    return apply_sweeps(_evaluate_gates(results, gcfg, allow_mock), sweeps, allow_mock)
+    return apply_manual(apply_sweeps(_evaluate_gates(results, gcfg, allow_mock), sweeps, allow_mock),
+                        gcfg.get("_manual_rows"))
+
+
+def apply_manual(rows: list[dict], manual: Sequence[dict] | None) -> list[dict]:
+    """Gates measured outside the result-JSON schema (docs/gates_manual.json, written from files by
+    scripts/remote/gate_sources.py) fill rows that would otherwise read not_run; marked MANUAL with source."""
+    by = {m["gate"]: m for m in (manual or [])}
+    out = []
+    for r in rows:
+        m = by.get(r["gate"])
+        if m is not None and r["status"] == "not_run":
+            r = _row(r["gate"], m["status"], m.get("value"), m.get("threshold") or r["threshold"],
+                     f"MANUAL: {m.get('what', '')} [source {m.get('source', '?')}; DECISIONS {m.get('decisions', '-')}]",
+                     m.get("source", ""))
+        out.append(r)
+    return out
 
 
 def _evaluate_gates(results: dict[str, dict], gcfg: dict, allow_mock: bool = False) -> list[dict]:
