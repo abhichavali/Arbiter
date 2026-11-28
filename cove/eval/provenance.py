@@ -4,6 +4,11 @@
 cove/skills/*.py, cove/envs/*.py, configs/skills.yaml, configs/data.yaml (sorted relative paths, each
 path + bytes). ``git_head()`` is ``git rev-parse HEAD`` where a .git exists, else the REVISION file that
 scripts/remote/sync.sh writes on the box.
+
+``code_md5_v2()`` (round 2) is a SECOND md5 over ``PATTERNS + PATTERNS_V2_EXTRA``: additionally the data engine
+(collect / tasks / label / branch / config), the shared episode design, the MockPlanner and the eval configs
+(configs/eval.yaml, configs/round2/*.yaml). ``code_md5`` and ``require`` are unchanged (bit-identical values on
+the pre-round-2 tree), so a pinned ``require_code_md5`` keeps working; ``require_code_md5_v2`` pins the wider set.
 """
 from __future__ import annotations
 
@@ -13,18 +18,22 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 PATTERNS = ("cove/skills/*.py", "cove/envs/*.py", "configs/skills.yaml", "configs/data.yaml")
+PATTERNS_V2_EXTRA = ("cove/data/collect.py", "cove/data/tasks.py", "cove/data/label.py", "cove/data/branch.py",
+                     "cove/data/config.py", "cove/core/design.py", "cove/planner/planner.py", "configs/eval.yaml",
+                     "configs/round2/*.yaml")
+PATTERNS_V2 = PATTERNS + PATTERNS_V2_EXTRA
 
 
-def code_files(root: Path = REPO) -> list[Path]:
+def code_files(root: Path = REPO, patterns: tuple[str, ...] = PATTERNS) -> list[Path]:
     out: set[Path] = set()
-    for p in PATTERNS:
+    for p in patterns:
         out.update(x for x in root.glob(p) if x.is_file())
     return sorted(out, key=lambda x: x.relative_to(root).as_posix())
 
 
-def code_md5(root: Path = REPO) -> str:
+def code_md5(root: Path = REPO, patterns: tuple[str, ...] = PATTERNS) -> str:
     h = hashlib.md5()
-    for f in code_files(root):
+    for f in code_files(root, patterns):
         h.update(f.relative_to(root).as_posix().encode() + b"\0")
         h.update(f.read_bytes())
         h.update(b"\0")
@@ -42,8 +51,13 @@ def git_head(root: Path = REPO) -> str | None:
     return rev.read_text().strip() if rev.exists() else None
 
 
+def code_md5_v2(root: Path = REPO) -> str:
+    return code_md5(root, PATTERNS_V2)
+
+
 def provenance(root: Path = REPO) -> dict:
-    return {"git_head": git_head(root), "code_md5": code_md5(root), "code_md5_files": list(PATTERNS)}
+    return {"git_head": git_head(root), "code_md5": code_md5(root), "code_md5_files": list(PATTERNS),
+            "code_md5_v2": code_md5_v2(root), "code_md5_v2_files": list(PATTERNS_V2)}
 
 
 def require(expected: str | None, root: Path = REPO) -> None:
@@ -53,6 +67,15 @@ def require(expected: str | None, root: Path = REPO) -> None:
         if got != expected:
             raise SystemExit(f"[provenance] REFUSING TO RUN: code md5 {got} != required {expected} "
                              f"(files {PATTERNS}); the skills/envs code differs from the pre-declared tree")
+
+
+def require_v2(expected: str | None, root: Path = REPO) -> None:
+    """Same as ``require`` for ``code_md5_v2`` (skills/envs + data engine + planner + eval configs)."""
+    if expected:
+        got = code_md5_v2(root)
+        if got != expected:
+            raise SystemExit(f"[provenance] REFUSING TO RUN: code md5 v2 {got} != required {expected} "
+                             f"(files {PATTERNS_V2})")
 
 
 if __name__ == "__main__":

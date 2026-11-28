@@ -62,7 +62,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if a.level:
         over["level"] = a.level
     cfg = load_eval_config(a.config, a.smoke, over)
-    from .provenance import require
+    from .provenance import require, require_v2
 
     # pre-declared n=200 test block (test seeds offset >= 100): refuse unless the skills/envs code md5 is pinned + equal
     if a.backend == "isaac" and cfg.get("eval_split", "test") == "test" and int(cfg.get("episode_offset", 0) or 0) >= 100:
@@ -70,6 +70,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise SystemExit("[provenance] REFUSING TO RUN: test block offset>=100 needs --set require_code_md5=<md5> "
                              "(see runs/eval/test200/PREDECLARED_TEST200.json)")
     require(cfg.get("require_code_md5"))
+    require_v2(cfg.get("require_code_md5_v2"))  # round 2: also pins data engine / planner / eval configs
     exps = resolve(a.exp)
     lvl = f"_{a.level}" if a.level else ""
     out = Path(a.out or f"runs/eval/{a.backend}{lvl}{'_smoke' if a.smoke else ''}/{time.strftime('%Y%m%d_%H%M%S')}")
