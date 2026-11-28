@@ -11,11 +11,11 @@ Statuses: pass / not_run / fail_pending_sweep (tuning sweep on validation still 
 
 | Gate | Status | Value | Threshold | Note |
 |---|---|---|---|---|
-| branching_fidelity | NOT_RUN | - | <= 0.005 m | no result |
-| arbiter_latency | NOT_RUN | - | p95 <= 80.0 ms | no result |
-| lora_beats_zero_shot | NOT_RUN | - | top-1 gain CI low > 0.0 | no result |
+| branching_fidelity | FAIL | max_mm=59.8, median_mm=1, p90_mm=19.9, frac_gt_5mm=0.257, frac_qualitative=0.029 | max <= 5 mm | MANUAL: stratified replays, n=70, env slots 1-7 [source remote_backup/data/v1/reports/fidelity_strat_v2.json; DECISIONS #39] |
+| arbiter_latency | UNRESOLVED | p50_ms=72.48, p95_ms=85.1, tokens=704 | p95 <= 80.0 ms | MANUAL: v4b (images + proprioception), bench_latency packed terse N=2 mono 256 K=16, quiet GPU before the run; short run (60 iters), rerun pending [source remote_backup/runs/arbiter_meta/latency_v4b_proprio.json; DECISIONS #79] |
+| lora_beats_zero_shot | PASS | mean=0.25, ci95=[0.204, 0.297] | top-1 gain CI low > 0.0 | MANUAL: Arbiter v1 vs zero-shot d3-mini, test labels (not re-run for v4b) [source remote_backup/runs/eval/m5/calibration.json; DECISIONS #38] |
 | kill_test | PASS | mean=0.1, ci95=[0.04, 0.165] | success diff >= 0.1 |  |
-| ece | NOT_RUN | - | < 0.1 per question | no result |
+| ece | PASS | choice=0.03, on_track=0.066, goal_reached=0.017, no_option=0.064 | < 0.1 per question | MANUAL: v4b on merged_v3 val (917), after per-question temperatures fit on the same rows (in-sample) [source remote_backup/runs/arbiter_meta/lora_r16_v4b_proprio/val_metrics.json; DECISIONS #74] |
 | corrupted_frames | NOT_RUN | - | top-1 drop <= 0.1 | no result |
 
 ### Variants tried (validation split; the chosen variant is then run once on test)

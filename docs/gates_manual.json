@@ -1,0 +1,63 @@
+{
+ "written_by": "scripts/remote/gate_sources.py",
+ "rows": [
+  {
+   "gate": "branching_fidelity",
+   "status": "fail",
+   "value": {
+    "max_mm": 59.8,
+    "median_mm": 1.0,
+    "p90_mm": 19.9,
+    "frac_gt_5mm": 0.257,
+    "frac_qualitative": 0.029
+   },
+   "threshold": "max <= 5 mm",
+   "what": "stratified replays, n=70, env slots 1-7",
+   "source": "remote_backup/data/v1/reports/fidelity_strat_v2.json",
+   "decisions": "#39"
+  },
+  {
+   "gate": "arbiter_latency",
+   "status": "unresolved",
+   "value": {
+    "p50_ms": 72.48,
+    "p95_ms": 85.1,
+    "tokens": 704
+   },
+   "threshold": "p95 <= 80.0 ms",
+   "what": "v4b (images + proprioception), bench_latency packed terse N=2 mono 256 K=16, quiet GPU before the run; short run (60 iters), rerun pending",
+   "source": "remote_backup/runs/arbiter_meta/latency_v4b_proprio.json",
+   "decisions": "#79"
+  },
+  {
+   "gate": "lora_beats_zero_shot",
+   "status": "pass",
+   "value": {
+    "mean": 0.25,
+    "ci95": [
+     0.204,
+     0.297
+    ],
+    "n": 715
+   },
+   "threshold": "top-1 gain CI low > 0.0",
+   "what": "Arbiter v1 vs zero-shot d3-mini, test labels (not re-run for v4b)",
+   "source": "remote_backup/runs/eval/m5/calibration.json",
+   "decisions": "#38"
+  },
+  {
+   "gate": "ece",
+   "status": "pass",
+   "value": {
+    "choice": 0.03,
+    "on_track": 0.066,
+    "goal_reached": 0.017,
+    "no_option": 0.064
+   },
+   "threshold": "< 0.1 per question",
+   "what": "v4b on merged_v3 val (917), after per-question temperatures fit on the same rows (in-sample)",
+   "source": "remote_backup/runs/arbiter_meta/lora_r16_v4b_proprio/val_metrics.json",
+   "decisions": "#74"
+  }
+ ]
+}
