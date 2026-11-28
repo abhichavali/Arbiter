@@ -21,27 +21,28 @@ MD5=$(python3 -c "import json; print(json.load(open('$T/PREDECLARED_TEST200.json
 strays() { pgrep -fa "cove.eval.run |cove.eval.branch_server|cove.eval.arbiter_server|cove.data.collect|cove.data.branch " | grep -v pgrep | grep -v -- "$1" || true; }
 free_gb() { nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | awk '{printf "%d", $1/1024}'; }
 # preflight NEED_GB [allowed-pattern]: wait (logging) until no unexpected cove processes and >= NEED_GB free
-preflight() { need=$1 allow=${2:-__none__} n=0
+preflight() { local need=$1 allow=${2:-__none__} pn=0 s f   # locals: must not clobber callers' variables (n!)
   while :; do s=$(strays "$allow"); f=$(free_gb)
     if [ -z "$s" ] && [ "$f" -ge "$need" ]; then return; fi
-    [ $((n % 10)) = 0 ] && echo "preflight wait $(date +%T): free ${f}G need ${need}G; strays: ${s:-none}"
-    n=$((n+1)); sleep 30; done; }
+    [ $((pn % 10)) = 0 ] && echo "preflight wait $(date +%T): free ${f}G need ${need}G; strays: ${s:-none}"
+    pn=$((pn+1)); sleep 30; done; }
 
 # adopt: a run orphaned by a queue restart finishes first; then its leftover servers go
 while pgrep -f "cove.eval.run " >/dev/null; do sleep 30; done
 pkill -9 -f "cove.eval.arbiter_server --model d3_lora" 2>/dev/null
 pkill -9 -f "cove.eval.branch_server --port 6150" 2>/dev/null; sleep 5
-for d in $O/v3b; do  # orphaned v3b val48 (started by the previous queue instance)
+for d in $O/__none__; do  # (orphan adoption, unused) (started by the previous queue instance)
   if [ ! -f $d/DONE ] && ls $d/disturbance_recovery__*.json >/dev/null 2>&1; then touch $d/DONE; echo "adopted $d"; fi; done
 
-finish() { out=$1 rc=$2   # val runs
-  if [ "$rc" = 0 ] && ls $out/*.json >/dev/null 2>&1; then touch $out/DONE; return; fi
+n_eps() { cat $1/traces/disturbance_recovery/*.jsonl 2>/dev/null | wc -l; }
+finish() { out=$1 rc=$2   # val runs (DONE only with a result JSON and >= 1 episode)
+  if [ "$rc" = 0 ] && ls $out/*.json >/dev/null 2>&1 && [ "$(n_eps $out)" -gt 0 ]; then touch $out/DONE; return; fi
   k=1; while [ -e ${out}_FAILED$k ]; do k=$((k+1)); done
   [ -e $out ] && mv $out ${out}_FAILED$k || mkdir -p ${out}_FAILED$k
   echo "FAILED rc=$rc -> ${out}_FAILED$k"
   if [ $k -ge 2 ]; then mkdir -p $out; echo "gave up after $k failures" > $out/GAVE_UP; touch $out/DONE; fi; }
 finish_test() { out=$1 rc=$2 log=$3   # test blocks: one automatic whole-block retry, then stop
-  if [ "$rc" = 0 ] && ls $out/disturbance_recovery__*.json >/dev/null 2>&1; then touch $out/DONE; return; fi
+  if [ "$rc" = 0 ] && ls $out/disturbance_recovery__*.json >/dev/null 2>&1 && [ "$(n_eps $out)" -gt 0 ]; then touch $out/DONE; return; fi
   k=1; while [ -e ${out}_FAILED$k ]; do k=$((k+1)); done
   [ -e $out ] && mv $out ${out}_FAILED$k || mkdir -p ${out}_FAILED$k
   cp $log ${out}_FAILED$k/run.log 2>/dev/null
