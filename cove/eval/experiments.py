@@ -198,6 +198,16 @@ def disturbance_event(kind: str, obj: str | None, dest: str | None, mag: float, 
     raise ValueError(kind)
 
 
+def episode_cell(i: int, n_tasks: int, n_kinds: int) -> tuple[int, int]:
+    """(task index, kind index) of episode ``i``: every block of ``n_tasks * n_kinds`` consecutive episodes covers
+    each (task, kind) cell exactly once, and consecutive episodes rotate tasks. The old rule
+    ``kind = (i + i // T) % K`` reduces to ``kind = i % T`` when K = T + 1 (4 tasks, 5 kinds): every task always
+    got the same kind and ee_bump never occurred (found 2026-11-28)."""
+    c = i % (n_tasks * n_kinds)
+    t = c % n_tasks
+    return t, (c // n_tasks + t) % n_kinds
+
+
 def make_episodes(env: Env, eval_set: str = "test", n: int | None = None, kinds: Sequence[str] | None = None,
                   tasks: Sequence[str] | None = None) -> list[EvalEpisode]:
     """Deterministic held-out episodes: seeds from the TEST ranges of configs/data.yaml (never train/val)."""
@@ -225,9 +235,10 @@ def make_episodes(env: Env, eval_set: str = "test", n: int | None = None, kinds:
         bad = (tr[:1] + [(test_lo, 10**12)] if split_ == "val" else
                [(c.seed_base["val"], 10**12)] if split_ == "train" else tr)
         assert not any(a <= seed < b for a, b in bad), "eval seed inside a forbidden seed range"
-        task = tasks[i % len(tasks)]
+        ti, ki = episode_cell(i, len(tasks), max(len(kinds), 1))  # balanced task x kind crossing
+        task = tasks[ti]
         rng = np.random.default_rng([seed, 99])
-        kind = kinds[(i + i // len(tasks)) % len(kinds)] if kinds else "none"  # rotates kinds across tasks
+        kind = kinds[ki] if kinds else "none"
         obj, dest = _task_objects(env.data_cfg, task)
         ev = disturbance_event(kind, obj, dest, float(rng.uniform(lo, hi)), rng, max_steps)
         out.append(EvalEpisode(f"{eval_set}-{seed:08d}-{kind}", seed, task, eval_set, (ev,) if ev else ()))
