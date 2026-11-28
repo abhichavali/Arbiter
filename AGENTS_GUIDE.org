@@ -21,6 +21,10 @@
    Numbers, models, skill granularity, code structure — log in =DECISIONS.md=
 ** Keep fixed
    - Layers 1–2 see only egocentric images
+     (amended by the user 2026-11-28: the robot's own proprioception as text, i.e. gripper width and
+     end-effector position with a short history, is allowed as input; object or scene state as input is
+     still forbidden; privileged state may be used as auxiliary training targets only; any result that
+     uses proprioception is labelled "images + proprioception". See DECISIONS.md #58)
    - Skill verification independent of the author
    - Held-out evaluation
    - Honest reporting
