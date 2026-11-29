@@ -12,7 +12,7 @@ Statuses: pass / not_run / fail_pending_sweep (tuning sweep on validation still 
 | Gate | Status | Value | Threshold | Note |
 |---|---|---|---|---|
 | branching_fidelity | FAIL | max_mm=59.8, median_mm=1, p90_mm=19.9, frac_gt_5mm=0.257, frac_qualitative=0.029 | max <= 5 mm | MANUAL: stratified replays, n=70, env slots 1-7 [source remote_backup/data/v1/reports/fidelity_strat_v2.json; DECISIONS #39] |
-| arbiter_latency | UNRESOLVED | p50_ms=72.48, p95_ms=85.1, tokens=704 | p95 <= 80.0 ms | MANUAL: v4b (images + proprioception), bench_latency packed terse N=2 mono 256 K=16, quiet GPU before the run; short run (60 iters), rerun pending [source remote_backup/runs/arbiter_meta/latency_v4b_proprio.json; DECISIONS #79] |
+| arbiter_latency | FAIL | p50_ms=65.5, p95_ms=81.32, tokens=704 | p95 <= 80.0 ms | MANUAL: v4b (images + proprioception), bench_latency packed terse N=2 mono 256 K=16, quiet GPU before the run [source remote_backup/runs/arbiter_meta/latency_v4b_proprio_600.json; DECISIONS #79 (600-iteration rerun)] |
 | lora_beats_zero_shot | PASS | mean=0.25, ci95=[0.204, 0.297] | top-1 gain CI low > 0.0 | MANUAL: Arbiter v1 vs zero-shot d3-mini, test labels (not re-run for v4b) [source remote_backup/runs/eval/m5/calibration.json; DECISIONS #38] |
 | kill_test | PASS | mean=0.1, ci95=[0.04, 0.165] | success diff >= 0.1 |  |
 | ece | PASS | choice=0.03, on_track=0.066, goal_reached=0.017, no_option=0.064 | < 0.1 per question | MANUAL: v4b on merged_v3 val (917), after per-question temperatures fit on the same rows (in-sample) [source remote_backup/runs/arbiter_meta/lora_r16_v4b_proprio/val_metrics.json; DECISIONS #74] |
@@ -306,13 +306,15 @@ holding_obj .937/.981/.736; gripper_open .897/.960/.611; obj_at_dest .980/.998/.
 .914/.929/.898; obj_moving .776/.829/.548; obj_tipped .795/.762/.745; obj_upright .759/.747/.724;
 obj_present .967/.838/.967. Holding, gripper and at-destination are read well from the images; upright/tipped weakly.
 
-### Latency (UNRESOLVED)
+### Latency (gate FAIL by 1.3 ms at p95)
 
-bench_latency, v4b adapter, CUDA-graph path, packed terse, N=2 mono 256, K=16, 60 iterations, GPU empty before
-the run: with the proprioception line (704 tokens) p50 72.5 / p95 85.1 ms; without (646 tokens) p50 73.6 /
-p95 86.4 ms. Proprioception adds no latency; p95 is above the 80 ms gate. 60 iterations make p95 a near-max
-sample; the process listed in `gpu_sharing_after` is the bench itself. A >= 500-iteration quiet rerun is pending.
-Closed-loop wall time per decision (13 envs sharing one server) is not the gate quantity.
+600-iteration rerun (20 warmup), v4b adapter with the proprioception line (704 tokens), bench_latency, CUDA-graph
+path, packed terse, N=2 mono 256, K=16, GPU empty before the run (0 MiB; the process in `gpu_sharing_after` is the
+bench itself): p50 65.5 / p95 81.32 / mean 68.4 ms (layers 51.2 ms, encode 6.8 ms) -> p95 gate (<= 80 ms) FAIL by
+1.3 ms (`remote_backup/runs/arbiter_meta/latency_v4b_proprio_600.json`). The earlier 60-iteration runs: with the
+line p50 72.5 / p95 85.1, without (646 tokens) p50 73.6 / p95 86.4 ms, so the proprioception line adds no latency.
+Closed-loop wall time per decision (13 envs sharing one server) is not the gate quantity; the closed loop uses a
+fixed 4-step (80 ms) action delay for every method.
 
 ### Other notes
 
