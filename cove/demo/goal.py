@@ -266,3 +266,124 @@ def parse(prompt: str, scene_info: Any, desc: dict[str, str], parser: str = "son
     if parser == "sonnet":
         return parse_sonnet(prompt, objs, desc, ledger, client)
     return parse_rules(prompt, objs, desc)
+
+
+
+# --------------------------------------------------------------------------
+# Reinterpretation: a refused prompt -> the closest expressible request (best guess, labelled as such)
+# --------------------------------------------------------------------------
+MAX_REPHRASE_CALLS = 2
+
+REPHRASE_SYSTEM = (
+    "A user typed a request for a robot arm at a kitchen counter, and a goal parser refused it because it cannot be "
+    "expressed with this scene's objects and the robot's skills. Your job: propose the CLOSEST request that IS "
+    "expressible, as a best guess of what the user meant, and say honestly what the stand-in does not do. "
+    "Expressible requests are exactly ONE pick-and-place move: pick up one graspable object listed in the scene and "
+    "put it INTO or ONTO one target (a bin, a plate, a shelf zone, a bowl, or on top of a block). The robot cannot pour, "
+    "open, wipe, cook, hand over, move fixtures, or touch anything that is not listed. Prefer one of the four TRAINED "
+    "task families (listed below with the scene's actual objects) when one is a fair reading of the request; "
+    "otherwise use any other single move over the listed objects (best-effort). Write rephrased_prompt as a plain "
+    "instruction naming objects by their description, e.g. 'put the white mug on the plate'. If an object the user "
+    "named is missing, substitute the closest listed object of the same kind and say so in what_is_lost. If nothing in "
+    "the scene relates to the request (for example 'open the fridge'), set no_reasonable_guess=true and explain in "
+    "reason instead of inventing an unrelated task. confidence is your probability (0-1) that the user would accept "
+    "the stand-in. Reply with JSON only."
+)
+
+
+@dataclass
+class Rephrase:
+    ok: bool  # a rephrased prompt was produced
+    rephrased_prompt: str = ""
+    rationale: str = ""
+    what_is_lost: str = ""
+    confidence: float = 0.0
+    no_reasonable_guess: bool = False
+    reason: str = ""
+    source: str = "rules"
+    usd: float = 0.0
+    error: str = ""
+
+    def as_dict(self) -> dict[str, Any]:
+        return {k: (round(v, 5) if k == "usd" else v) for k, v in self.__dict__.items()}
+
+
+def trained_templates(objs: list[dict[str, Any]]) -> list[str]:
+    by = {o["name"]: o for o in objs}
+    out = []
+    for t, (o, d, r) in TRAINED.items():
+        if o in by and d in by:
+            verb = {"in": "in", "on": "upright on", "stack": "on top of"}[r]
+            out.append(f"{t}: put the {by[o]['description']} {verb} the {by[d]['description']}")
+    return out
+
+
+def rephrase_rules(prompt: str, reason: str, objs: list[dict[str, Any]], desc: dict[str, str],
+                   feedback: str | None = None) -> Rephrase:
+    """Keyword stand-in for the CPU mock (no language model)."""
+    t = prompt.lower()
+    by = {o["name"]: o["description"] for o in objs}
+    table = [(("coffee", "tea", "serve", "drink", "pour"), "mug_0", "plate_0", "no liquid and no pouring skill"),
+             (("tidy", "clean", "clear", "trash", "throw"), "mug_0", "bin_0", "only one object is moved"),
+             (("tower", "stack", "pile"), "block_0", "block_1", "a two-block stack only"),
+             (("shelf", "store", "put away"), "block_1", "shelf_zone_0", "only one object is stored")]
+    for keys, o, d, lost in table:
+        if any(k in t for k in keys) and o in by and d in by:
+            if feedback and o == "mug_0" and "mug_1" in by:
+                o = "mug_1"
+            verb = "on" if d.startswith(("plate", "block")) else "in"
+            return Rephrase(True, f"put the {by[o]} {verb} the {by[d]}", f"keyword reading of {prompt!r}", lost, 0.4,
+                            source="rules")
+    return Rephrase(False, no_reasonable_guess=True, reason="keyword rephraser: nothing in the scene relates",
+                    source="rules")
+
+
+def rephrase_sonnet(prompt: str, reason: str, objs: list[dict[str, Any]], desc: dict[str, str], ledger: Any,
+                    feedback: str | None = None, client: Any = None) -> Rephrase:
+    from cove.planner import PlannerClient, PlannerConfig
+
+    cfg = PlannerConfig.from_yaml(max_tokens=1500, effort="low")
+    api = PlannerClient(cfg, ledger, client=client, purpose="demo_goal_rephrase")
+    lines = ["Objects in the scene (name: description, role):"]
+    for o in objs:  # exactly the parser's object list (scene catalog + descriptions), nothing more
+        role = "graspable" if o["graspable"] else ("target fixture" if o["target"] else "fixture")
+        if o["graspable"] and o["target"]:
+            role = "graspable, can also be a target"
+        lines.append(f"- {o['name']}: {o['description']} ({role})")
+    lines.append("Trained task families with this scene's objects:")
+    lines += [f"- {x}" for x in trained_templates(objs)]
+    lines.append(f"User request: {prompt.strip()[:500]}")
+    lines.append(f"Why the parser refused it: {reason.strip()[:500]}")
+    if feedback:
+        lines.append(f"Your previous rephrasing was ALSO refused: {feedback.strip()[:500]}")
+    schema = {"type": "object", "additionalProperties": False,
+              "required": ["no_reasonable_guess", "rephrased_prompt", "rationale", "what_is_lost", "confidence",
+                           "reason"],
+              "properties": {"no_reasonable_guess": {"type": "boolean"}, "rephrased_prompt": {"type": "string"},
+                             "rationale": {"type": "string"}, "what_is_lost": {"type": "string"},
+                             "confidence": {"type": "number"}, "reason": {"type": "string"}}}
+    res = api.call([{"type": "text", "text": REPHRASE_SYSTEM}], [{"type": "text", "text": "\n".join(lines)}], schema,
+                   tag="demo_rephrase")
+    if not res.ok:
+        return Rephrase(False, error=f"rephrase call failed ({res.error})", source="sonnet", usd=float(res.usd or 0))
+    try:
+        d = json.loads(res.text.strip())
+    except ValueError:
+        return Rephrase(False, error="rephrase reply not JSON", source="sonnet", usd=float(res.usd or 0))
+    if d.get("no_reasonable_guess") or not str(d.get("rephrased_prompt", "")).strip():
+        return Rephrase(False, no_reasonable_guess=True, reason=str(d.get("reason") or d.get("rationale") or ""),
+                        source="sonnet", usd=float(res.usd or 0))
+    try:
+        conf = float(d.get("confidence", 0.0))
+    except (TypeError, ValueError):
+        conf = 0.0
+    return Rephrase(True, str(d["rephrased_prompt"]).strip(), str(d.get("rationale", "")), str(d.get("what_is_lost", "")),
+                    max(0.0, min(1.0, conf)), source="sonnet", usd=float(res.usd or 0))
+
+
+def rephrase(prompt: str, reason: str, scene_info: Any, desc: dict[str, str], parser: str = "sonnet",
+             ledger: Any = None, feedback: str | None = None, client: Any = None) -> Rephrase:
+    objs = scene_objects(scene_info, desc)
+    if parser == "sonnet":
+        return rephrase_sonnet(prompt, reason, objs, desc, ledger, feedback, client)
+    return rephrase_rules(prompt, reason, objs, desc, feedback)

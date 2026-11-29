@@ -39,6 +39,18 @@ def scene_choices(n: int = 24) -> list[dict[str, Any]]:
 
 def make_handler(eng: Engine, args: argparse.Namespace):
     choices = scene_choices()
+    pending: dict[str, dict] = {}
+
+    def _remember(parsed: dict) -> str | None:
+        if parsed.get("status") == "impossible":
+            return None
+        import uuid
+
+        pid = uuid.uuid4().hex[:12]
+        pending[pid] = parsed
+        while len(pending) > 20:
+            pending.pop(next(iter(pending)))
+        return pid
 
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -116,17 +128,26 @@ def make_handler(eng: Engine, args: argparse.Namespace):
             if p == "/api/parse":
                 if eng.running:
                     return self._json({"ok": False, "error": "an episode is running: Stop first"}, 409)
-                return self._json({"ok": True, "parsed": eng.parse(str(a.get("prompt", "")))})
+                parsed = eng.resolve(str(a.get("prompt", "")))
+                pid = _remember(parsed)
+                return self._json({"ok": True, "parsed": parsed, "pending_id": pid})
             if p == "/api/run":
                 if eng.running:
                     return self._json({"ok": False, "error": "an episode is already running (Stop first)"}, 409)
-                if a.get("task"):
+                if a.get("pending_id"):  # run a parse / reinterpretation already shown (no second API call)
+                    parsed = pending.pop(str(a["pending_id"]), None)
+                    if parsed is None:
+                        return self._json({"ok": False, "error": "unknown or expired pending_id: parse again"}, 400)
+                elif a.get("task"):
                     parsed = {"status": "trained" if a["task"] in VAL_TASKS else "outside", "task": a["task"],
                               "label": "chosen directly", "parser": "none"}
                 else:
-                    parsed = eng.parse(str(a.get("prompt", "")))
+                    parsed = eng.resolve(str(a.get("prompt", "")))
                 if parsed.get("status") == "impossible":
                     return self._json({"ok": False, "parsed": parsed, "error": parsed.get("explanation")})
+                if parsed.get("reinterpreted") and a.get("ask_first") and not a.get("pending_id"):
+                    return self._json({"ok": False, "needs_confirm": True, "pending_id": _remember(parsed),
+                                       "parsed": parsed, "error": "reinterpretation needs confirmation"})
                 seed = int(a.get("seed") or eng.seed or choices[0]["seed"])
                 if not 1_000_000 <= seed < 2_000_000:
                     return self._json({"ok": False, "error": "validation seeds only (1000000-1999999)"}, 400)

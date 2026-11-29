@@ -40,7 +40,7 @@ button:disabled { opacity:.45; cursor:default; }
 #action { font-weight:700; font-size:15px; padding:6px 8px; border-radius:6px; background:#2a2e37; margin:6px 0 2px; }
 #log { font:12px/1.35 ui-monospace, monospace; max-height:300px; overflow:auto; white-space:pre-wrap; }
 #log .disturbance, #log .inject { color:#ff8a7a; } #log .escalate { color:#c99bf0; } #log .switch { color:#e6b673; }
-#log .plan, #log .judge { color:#8fb9f0; } #log .lop { color:#f0d36c; } #log .end, #log .done { color:#8ee0a6; } #log .error { color:#ff6b6b; }
+#log .reinterpret, #log .refuse { color:#ffd36b; } #log .plan, #log .judge { color:#8fb9f0; } #log .lop { color:#f0d36c; } #log .end, #log .done { color:#8ee0a6; } #log .error { color:#ff6b6b; }
 .gt { border:1px dashed #6a5a3a; }
 .gt h2 { color:#d8b56a; }
 .small { font-size:12px; color:var(--dim); }
@@ -48,6 +48,9 @@ button:disabled { opacity:.45; cursor:default; }
 @media (max-width: 700px) { .split { grid-template-columns: 1fr; } }
 #head { width:100%; max-width:256px; border-radius:4px; background:#000; image-rendering:auto; }
 .state { font-weight:700; }
+.reint { border:2px solid #e8b13a; background:#3a2f14; border-radius:8px; padding:8px 10px; margin:6px 0; color:#f5e2b0; }
+.reint .h { font-weight:800; letter-spacing:.04em; color:#ffd36b; }
+#reintbanner { display:none; }
 </style>
 </head>
 <body>
@@ -59,6 +62,7 @@ button:disabled { opacity:.45; cursor:default; }
 <section>
   <div class="panel">
     <h2>Scene (third-person overview camera; the models do not see this view)</h2>
+    <div id="reintbanner" class="reint"></div>
     <img id="stream" src="/stream.mjpg" alt="live overview camera">
     <div class="row small"><span id="simt">sim t = 0.00 s</span> · <span id="state" class="state">-</span> · <span id="speedv"></span></div>
   </div>
@@ -87,6 +91,7 @@ button:disabled { opacity:.45; cursor:default; }
       <button id="parseb">Parse only</button>
       <button class="warn" id="stop">Stop</button>
       <button id="pause">Pause</button>
+      <label class="small"><input type="checkbox" id="askfirst"> ask before running a reinterpretation</label>
       <label class="small">speed <select id="speed"><option>0.5</option><option selected>1</option><option>2</option></select>×</label>
     </div>
     <div id="parsed" class="small">Trained task families: put the mug in the bin · stack block on block · mug upright on the plate · block to the shelf zone. Anything else is labelled "outside trained tasks".</div>
@@ -128,19 +133,38 @@ let choicesSet = false, distSet = false;
 function esc(s){ return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 async function post(path, body){ const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})}); return r.json(); }
 function kv(el, rows){ el.innerHTML = rows.map(([k,v]) => `<div>${esc(k)}</div><div>${v}</div>`).join(''); }
-function showParsed(p){
+function reintHtml(r){
+  return `<div class="h">REINTERPRETED (best guess)</div>
+    <div><b>you asked:</b> ${esc(r.original_prompt)}</div>
+    <div><b>why it could not be done as asked:</b> ${esc(r.why_not_expressible)}</div>
+    <div><b>stand-in goal:</b> ${esc(r.rephrased_goal || r.rephrased_prompt)}</div>
+    <div><b>what is lost:</b> ${esc(r.what_is_lost || '-')}</div>
+    <div><b>confidence:</b> ${Number(r.confidence||0).toFixed(2)} · ${esc(r.rationale||'')} <span class="small">(${esc(r.source)}, ${r.calls} rephrase call${r.calls>1?'s':''})</span></div>
+    <div class="small">Success below means the STAND-IN goal was reached, not the original request.</div>`;
+}
+function showParsed(p, pid, needsConfirm){
   if (!p) return;
   const cls = p.status || 'impossible';
-  let h = `<span class="tag ${cls}">${esc(p.label || cls)}</span> <span class="small">parser: ${esc(p.parser)}${p.usd ? ' · $'+Number(p.usd).toFixed(4) : ''}</span>`;
+  let h = '';
+  if (p.reinterpreted) {
+    h += `<div class="reint">${reintHtml(p.reinterpreted)}${pid ? `<div class="row"><button class="primary" id="runpending">${needsConfirm ? 'Run this reinterpretation' : 'Run this'}</button></div>` : ''}</div>`;
+  } else if (pid) { h += `<div class="row"><button id="runpending">Run this</button></div>`; }
+  if (p.reinterpretation_failed) {
+    const rs = p.reinterpretation_failed.rephrases || [];
+    h += `<div class="small">reinterpretation attempts: ${rs.length} — ${rs.map(r => esc(r.rephrased_prompt ? `'${r.rephrased_prompt}' (refused)` : (r.reason || r.error || 'no reasonable guess'))).join('; ')}</div>`;
+  }
+  h += `<span class="tag ${cls}">${esc(p.label || cls)}</span> <span class="small">parser: ${esc(p.parser)}${p.usd ? ' · $'+Number(p.usd).toFixed(4) : ''}</span>`;
   if (p.goal_text) h += `<div><b>goal:</b> ${esc(p.goal_text)}</div>`;
   if (p.subgoals) h += `<div><b>subgoals:</b> ${p.subgoals.map(esc).join(' → ')}</div>`;
   if (p.plan) h += `<div><b>skill plan:</b> ${p.plan.map(esc).join(', ')}</div>`;
   if (p.recovery) h += `<div><b>recovery skills:</b> ${p.recovery.map(esc).join(', ')}</div>`;
   if (p.explanation) h += `<div class="small">${esc(p.explanation)}</div>`;
   $('parsed').innerHTML = h;
+  const b = document.getElementById('runpending');
+  if (b) b.onclick = async () => { const r = await post('/api/run', {pending_id: pid, seed: Number($('scene').value)}); if (!r.ok) alert(r.error); };
 }
-$('run').onclick = async () => { $('parsed').textContent = 'parsing…'; const r = await post('/api/run', {prompt:$('prompt').value, seed: Number($('scene').value)}); showParsed(r.parsed); if(!r.ok && !r.parsed) $('parsed').textContent = r.error; };
-$('parseb').onclick = async () => { $('parsed').textContent = 'parsing…'; const r = await post('/api/parse', {prompt:$('prompt').value}); if (r.ok) showParsed(r.parsed); else $('parsed').textContent = r.error; };
+$('run').onclick = async () => { $('parsed').textContent = 'parsing…'; const r = await post('/api/run', {prompt:$('prompt').value, seed: Number($('scene').value), ask_first: $('askfirst').checked}); showParsed(r.parsed, r.needs_confirm ? r.pending_id : null, r.needs_confirm); if(!r.ok && !r.parsed) $('parsed').textContent = r.error; };
+$('parseb').onclick = async () => { $('parsed').textContent = 'parsing…'; const r = await post('/api/parse', {prompt:$('prompt').value}); if (r.ok) showParsed(r.parsed, r.pending_id, !!(r.parsed && r.parsed.reinterpreted)); else $('parsed').textContent = r.error; };
 $('stop').onclick = () => post('/api/stop');
 $('pause').onclick = () => post('/api/pause');
 $('reset').onclick = () => post('/api/reset', {seed: Number($('scene').value)});
@@ -171,8 +195,11 @@ async function tick(){
     $('bars').innerHTML = (a.top||[]).map(o => `<div class="b ${o.running?'run':''}"><span class="sw" style="background:${KC[o.kind]||'#888'}"></span><span>${o.chosen?'→ ':''}${esc(o.label)}</span><div class="track"><div class="fill" style="width:${Math.max(0,Math.min(1,o.q))*100}%;background:${KC[o.kind]||'#888'}"></div></div><span>${o.q.toFixed(2)}</span></div>`).join('');
     kv($('skill'), [['running', esc(a.running || '-')], ['pending switch', esc(a.pending || '-')], ['lop firings', esc(JSON.stringify(a.lop_fired||{}))]]);
   }
+  const ri = s.parsed && s.parsed.reinterpreted;
+  $('reintbanner').style.display = ri ? 'block' : 'none';
+  if (ri) $('reintbanner').innerHTML = reintHtml(ri);
   const g = s.ground_truth;
-  if (g) kv($('gt'), [['task progress', g.progress.toFixed(2)], ['success', g.success ? `yes (t=${g.success_t}s)` : 'no'], ['tipped', esc(JSON.stringify(g.tipped))],
+  if (g) kv($('gt'), [['task progress', g.progress.toFixed(2)], [ri ? 'stand-in goal reached' : 'success', g.success ? `yes (t=${g.success_t}s)${ri ? ' — stand-in goal only, original request not done' : ''}` : 'no'], ['tipped', esc(JSON.stringify(g.tipped))],
       ['disturbances', g.disturbances.map(d => `${esc(d.kind)} @${(d.step*0.02).toFixed(1)}s: ${d.recovered === null ? 'recovering…' : d.recovered ? 'recovered' : 'not recovered'}`).join('<br>') || '-']]);
   else kv($('gt'), [['', 'no episode yet']]);
   if (s.parsed && !$('parsed').dataset.fixed) {}

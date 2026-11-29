@@ -202,6 +202,7 @@ class Engine:
         self.overlay = True
         self.n_runs = 0
         self.history: list[dict[str, Any]] = []
+        self.llm_client: Any = None  # tests: fake Anthropic client; None = real client from the environment key
 
     # ---------------------------------------------------------------- patches
     def _install_env_registry(self) -> None:
@@ -270,8 +271,45 @@ class Engine:
                          "graspable": bool(o.graspable and not o.static), "present": self.present.get(o.name)})
         return {"seed": self.seed, "objects": objs}
 
+    def resolve(self, prompt: str) -> dict[str, Any]:
+        """parse -> if refused: up to ``goal.MAX_REPHRASE_CALLS`` reinterpretation calls (each rephrased prompt goes
+        through the normal parser; a refused rephrasing is fed back once) -> the parse to run, or the refusal.
+        A successful reinterpretation carries ``reinterpreted`` (shown as REINTERPRETED (best guess) in the UI)."""
+        first = self.parse(prompt)
+        if first["status"] != "impossible":
+            return first
+        rec: dict[str, Any] = {"original": prompt, "reason": first.get("explanation", ""), "parses": [first],
+                               "rephrases": []}
+        reason, feedback = first.get("explanation", ""), None
+        for _ in range(goalmod.MAX_REPHRASE_CALLS):
+            r = goalmod.rephrase(prompt, reason, self.env.sim.scene_info(), self.desc, self.parser, self.ledger,
+                                 feedback, self.llm_client)
+            rec["rephrases"].append(r.as_dict())
+            if not r.ok:
+                break
+            p2 = self.parse(r.rephrased_prompt)
+            rec["parses"].append(p2)
+            if p2["status"] != "impossible":
+                out = dict(p2)
+                out["reinterpreted"] = {
+                    "original_prompt": prompt, "why_not_expressible": first.get("explanation", ""),
+                    "rephrased_prompt": r.rephrased_prompt, "rephrased_goal": p2.get("goal_text", ""),
+                    "rationale": r.rationale, "what_is_lost": r.what_is_lost, "confidence": r.confidence,
+                    "source": r.source, "calls": len(rec["rephrases"]), "record": rec}
+                self._ev("reinterpret", f"REINTERPRETED (best guess, confidence {r.confidence:.2f}): "
+                         f"{prompt!r} -> {r.rephrased_prompt!r}; lost: {r.what_is_lost}")
+                return out
+            feedback = f"{r.rephrased_prompt!r} was refused: {p2.get('explanation', '')}"
+        out = dict(first)
+        out["reinterpretation_failed"] = rec
+        last = rec["rephrases"][-1] if rec["rephrases"] else {}
+        why = last.get("reason") or last.get("error") or (feedback or "")
+        out["explanation"] = (first.get("explanation", "") + (f" | no reinterpretation: {why}" if why else ""))
+        self._ev("refuse", f"refused {prompt!r} after {len(rec['rephrases'])} reinterpretation attempt(s): {why}")
+        return out
+
     def parse(self, prompt: str) -> dict[str, Any]:
-        p = goalmod.parse(prompt, self.env.sim.scene_info(), self.desc, self.parser, self.ledger)
+        p = goalmod.parse(prompt, self.env.sim.scene_info(), self.desc, self.parser, self.ledger, self.llm_client)
         d = p.as_dict()
         if p.status != "impossible":
             missing = [o for o in (p.obj, p.dest) if o and self.present.get(o) is False]
@@ -312,7 +350,12 @@ class Engine:
         self.rec_frames, self.rec_status, self.rec_head = [], [], []
         while not self.dist_q.empty():
             self.dist_q.get_nowait()
-        self._ev("run", f"{method} on {task} (seed {seed})")
+        ri = (parsed or {}).get("reinterpreted")
+        if ri:
+            self._ev("reinterpret", f"REINTERPRETED (best guess, confidence {ri['confidence']:.2f}): "
+                     f"{ri['original_prompt']!r} -> {ri['rephrased_prompt']!r}; lost: {ri['what_is_lost']}; "
+                     "success below = stand-in goal only")
+        self._ev("run", f"{method} on {task} (seed {seed})" + (" [REINTERPRETED stand-in goal]" if ri else ""))
         self.running = True
         self._next = time.perf_counter()
         self._prof = {"step": 0.0, "between": 0.0, "overview": 0.0, "n": 0}
@@ -337,8 +380,14 @@ class Engine:
             rec.update(success=o["success"], time_s=o["time_to_completion_s"], steps=o["steps"],
                        disturbances=[{k: d.get(k) for k in ("kind", "step", "recovered", "time_to_recover_s")}
                                      for d in o["disturbances"]])
-            self._ev("end", ("SUCCESS" if o["success"] else "no success") + f" at t={o['steps'] * CONTROL_DT:.1f} s"
-                     " (ground-truth scoring)")
+            stand_in = bool((parsed or {}).get("reinterpreted"))
+            if stand_in:
+                rec["reinterpreted"] = (parsed or {})["reinterpreted"]
+                msg = ("STAND-IN GOAL REACHED" if o["success"] else "stand-in goal not reached") + \
+                    " (reinterpreted request; the original request was not done)"
+            else:
+                msg = "SUCCESS" if o["success"] else "no success"
+            self._ev("end", msg + f" at t={o['steps'] * CONTROL_DT:.1f} s (ground-truth scoring)")
             live_dir = self.out / "live_traces"
             live_dir.mkdir(parents=True, exist_ok=True)
             with open(live_dir / f"{eid}.jsonl", "w") as f:
@@ -538,7 +587,7 @@ class Engine:
                      f"{j.get('latency_s', 0):.1f} s, reason {j.get('reason')})", j.get("step"))
         self._seen["judge"] = len(judge)
         if final and env.success_step is not None:
-            st["state"] = "success"
+            st["state"] = "stand-in goal reached" if (self.parsed or {}).get("reinterpreted") else "success"
         elif final and not aborted:
             st["state"] = "ended"
         if env.frames:
