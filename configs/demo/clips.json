@@ -9,6 +9,15 @@
   "selection": "val seed 1000040 (val60 episode of this task family where the Arbiter+LOP run succeeded), re-run here WITHOUT its disturbance"
  },
  {
+  "name": "clean_put_mug_in_bin_s1000000",
+  "title": "Clean run: put mug in bin",
+  "method": "cove_arbiter",
+  "seed": 1000000,
+  "task": "put_mug_in_bin",
+  "disturbances": [],
+  "selection": "val seed 1000000 (first val60 seed; this layout succeeded in the live-page test run), re-run without its disturbance; recorded because the seed-1000040 re-recording did not succeed"
+ },
+ {
   "name": "clean_stack_blocks",
   "title": "Clean run: stack blocks",
   "method": "cove_arbiter",
