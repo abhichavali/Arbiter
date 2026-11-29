@@ -332,6 +332,16 @@ line p50 72.5 / p95 85.1, without (646 tokens) p50 73.6 / p95 86.4 ms, so the pr
 Closed-loop wall time per decision (13 envs sharing one server) is not the gate quantity; the closed loop uses a
 fixed 4-step (80 ms) action delay for every method.
 
+### Baseline scoring definition (greedy foresight / oracle)
+
+The baselines score options with `finalize_q` from the data config of their branch server. In round one that server
+was started without COVE_DATA_CONFIG, i.e. with configs/data.yaml: `label.escalate_q` and `label.retreat_q` unset, so
+escalate_replan and retreat_and_hold are scored from their own rollouts. This is the baseline definition of the
+round-one val48 and test200 greedy/oracle arms, and it is kept for every round-two baseline run
+(configs/round2/data_baseline_scoring.yaml, round2 169bf34). Arbiter TRAINING labels use the v2 settings instead
+(escalate_q 0.05, retreat_q 0.03; configs/data_v2_fu250.yaml, configs/round2/data_upright_trained.yaml). In closed loop
+escalate never wins by argmax for any method (escalate_on_argmax false), so the difference touches retreat_and_hold only.
+
 ### Other notes
 
 - Branching fidelity: replay divergence median 1.0 mm, p90 19.9 mm, 25.7% > 5 mm (gate FAIL as specified);

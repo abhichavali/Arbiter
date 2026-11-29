@@ -33,8 +33,10 @@ AUX = ("holding_obj", "above_dest", "obj_at_dest", "obj_present", "obj_upright",
        "gripper_open")
 
 
-def aux_for(row: dict) -> dict | None:
+def aux_for(row: dict, base: Path | None = None) -> dict | None:
     fp = Path(row["frames_path"])
+    if not fp.is_absolute() and base is not None:  # label.py writes paths relative to the labels dir
+        fp = (base / fp).resolve()
     parts = fp.parts
     if "frames" not in parts:
         return None
@@ -80,7 +82,7 @@ def aux_for(row: dict) -> dict | None:
 
 def main(argv=None) -> None:
     a = argv or sys.argv[1:]
-    src, dst = Path(a[0]), Path(a[1])
+    src, dst = Path(a[0]).resolve(), Path(a[1])
     dst.mkdir(parents=True, exist_ok=True)
     cache: dict[str, dict | None] = {}
     for split in ("train", "val", "test"):
@@ -96,7 +98,7 @@ def main(argv=None) -> None:
                 row = json.loads(line)
                 key = row["frames_path"]
                 if key not in cache:
-                    cache[key] = aux_for(row)
+                    cache[key] = aux_for(row, src)
                 aux = cache[key]
                 if aux is None:
                     miss += 1
