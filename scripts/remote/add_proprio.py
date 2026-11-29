@@ -51,8 +51,10 @@ def reading(p: Path) -> tuple[float, list[float]]:
     return _READ[p]
 
 
-def proprio_for(row: dict) -> dict | None:
+def proprio_for(row: dict, base: Path | None = None) -> dict | None:
     fp = Path(row["frames_path"])
+    if not fp.is_absolute() and base is not None:  # label.py writes paths relative to the labels dir
+        fp = (base / fp).resolve()
     parts = fp.parts
     i = len(parts) - 1 - parts[::-1].index("frames")
     root, ep, sid = Path(*parts[:i]), parts[i + 1], fp.stem
@@ -73,7 +75,7 @@ def proprio_for(row: dict) -> dict | None:
 
 def main(argv=None) -> None:
     a = argv or sys.argv[1:]
-    src, dst = Path(a[0]), Path(a[1])
+    src, dst = Path(a[0]).resolve(), Path(a[1])
     dst.mkdir(parents=True, exist_ok=True)
     for split in ("train", "val", "test"):
         f = src / f"{split}.jsonl"
@@ -86,7 +88,7 @@ def main(argv=None) -> None:
                 if not line.strip():
                     continue
                 row = json.loads(line)
-                pr = proprio_for(row)
+                pr = proprio_for(row, src)
                 miss += pr is None
                 if pr:
                     lag_hist[tuple(pr["lags"])] = lag_hist.get(tuple(pr["lags"]), 0) + 1

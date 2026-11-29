@@ -18,16 +18,16 @@
   },
   {
    "gate": "arbiter_latency",
-   "status": "unresolved",
+   "status": "fail",
    "value": {
-    "p50_ms": 72.48,
-    "p95_ms": 85.1,
+    "p50_ms": 65.5,
+    "p95_ms": 81.32,
     "tokens": 704
    },
    "threshold": "p95 <= 80.0 ms",
-   "what": "v4b (images + proprioception), bench_latency packed terse N=2 mono 256 K=16, quiet GPU before the run; short run (60 iters), rerun pending",
-   "source": "remote_backup/runs/arbiter_meta/latency_v4b_proprio.json",
-   "decisions": "#79"
+   "what": "v4b (images + proprioception), bench_latency packed terse N=2 mono 256 K=16, quiet GPU before the run",
+   "source": "remote_backup/runs/arbiter_meta/latency_v4b_proprio_600.json",
+   "decisions": "#79 (600-iteration rerun)"
   },
   {
    "gate": "lora_beats_zero_shot",

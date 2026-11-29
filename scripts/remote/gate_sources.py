@@ -14,7 +14,7 @@ B = REPO / "remote_backup"
 
 
 def rel(p: Path) -> str:
-    return str(p.relative_to(REPO))
+    return str(Path(p).resolve().relative_to(REPO))
 
 
 def main() -> int:
@@ -49,7 +49,7 @@ def main() -> int:
                  "what": (f"v4b (images + proprioception), bench_latency packed terse N=2 mono 256 K=16, "
                           f"{'quiet GPU' if quiet else 'GPU SHARED'} before the run"
                           + ("; short run (60 iters), rerun pending" if a.latency_unresolved else "")),
-                 "source": rel(f), "decisions": "#79"})
+                 "source": rel(f), "decisions": "#79 (600-iteration rerun)" if "600" in f.name else "#79"})
     # LoRA vs zero-shot (v1 on test labels; no zero-shot run exists on v4b's set)
     f = Path(a.calibration)
     pd = json.loads(f.read_text())["summary"]["paired_top1"]["cove_arbiter - zero_shot_d3"]
