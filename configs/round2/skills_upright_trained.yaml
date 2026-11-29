@@ -1,0 +1,71 @@
+# copy of configs/skills.yaml for round 2 with upright TRAINED; push_to stays held out
+# Layer-3 skill library config (cove/skills/defaults.py, cove/skills/rl, cove/skills/admit.py).
+
+# Excluded from Arbiter training (generalization experiment: use from the card alone).
+held_out: [push_to]   # round 2 (upright trained): boss decision 2026-11-29
+
+# Scripted-controller tunables (cove.skills.scripted.ScriptedConfig); omit to use defaults.
+scripted:
+  gain: 12.0
+  rot_gain: 0.6
+  outlier_jump: 0.04
+  outlier_confirm: 3
+  smooth: 0.5
+  max_retries: 3
+  clear_z: 0.25
+
+# Admission test (co-evolution step 4), cove/skills/admit.py
+admission:
+  min_success: 0.8          # under start + dynamics randomization
+  delta: 0.15               # min effect-distribution distance to every admitted skill
+  n_starts: 16              # shared start states
+  rollouts_per_start: 2
+  verifier_min_agreement: 0.9
+
+# RL micro-policies (remote 5090 only), cove/skills/rl
+rl:
+  skills: [reach_above, grasp, lift, carry_above, place_in, regrasp, retreat_and_hold]
+  # RL targets per abstraction level (plan of record: compare levels with noisy-state scripted skills
+  # first; RL for mid first, others only if time allows). Fine nudges / move_toward / raise_to have no
+  # object slot or no checkable done_when -> poor RL targets; coarse composites are long-horizon.
+  skills_by_level:
+    mid: [reach_above, grasp, lift, carry_above, place_in, regrasp, retreat_and_hold]
+    coarse: [pick, re_pick]
+    fine: [align_over, descend_to, close_gripper, lower_into, let_go]
+  goal_conditioned: true      # one policy over skills (one-hot + params) in addition to specialists
+  num_envs: 2048
+  rollout_steps: 32
+  teacher_iterations: 1500
+  student_iterations: 400
+  start_bank:
+    size: 512                 # snapshots per skill precondition
+    from_disturbed: 0.3       # fraction sampled after a random disturbance
+  hidden: [256, 256, 128]
+  history: 8                  # student observation stack (or gru: true)
+  gru: false
+  eval_episodes: 512          # student evaluation after training (spec success predicate, fresh start bank)
+  # Reward populations ONLY as a fallback (DECISIONS #24, cove/coevolve/population.py): triggered when a skill's
+  # first run with its default reward scores below `threshold` (verifier-written success predicate under
+  # randomization). Never ranked by reward. Population fails -> flagged for Sonnet/boss diagnosis (no loop).
+  fallback:
+    enabled: true
+    threshold: 0.6
+    n_variants: 6             # clamped to [min_variants, max_variants]
+    min_variants: 4
+    max_variants: 8
+    variant_teacher_iters: 200
+    variant_student_iters: 50
+    finish_teacher_iters: 1500
+    finish_student_iters: 400
+    max_gpu_hours_per_skill: 6.0     # first run + variants + finishing the winner
+    max_iterations_per_skill: 6000
+    weight_sigma: 0.6
+    generator: auto           # auto: Muse Ember (author role) if $OPENROUTER_API_KEY, else deterministic perturbation
+    seed: 0
+
+# SkillSpec validation (cove/skills/spec.py validate_spec)
+spec:
+  duration_range_s: {coarse: [0.01, 90.0], mid: [0.01, 15.0], fine: [0.01, 3.0]}
+  max_timeout_steps: 5000
+  vacuous_max: 0.5            # success may hold on at most this fraction of typical init states
+  min_satisfiable: 0.05       # ... and must hold on at least this fraction of reference end states

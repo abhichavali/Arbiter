@@ -466,13 +466,18 @@ def _fire_disturbances(sim, env: _Env, e: int, t: int, st) -> bool:
               (ev.when is not None and ev.deadline is not None and t == ev.deadline and i not in env.trigger_at)
         if not due:
             continue
+        # record-only (round 2): did a conditional disturbance (when=...) fire because its condition was met, or at its
+        # deadline without it (e.g. a slip with nothing held)? Firing rule unchanged.
+        via_trigger = env.trigger_at.get(i) == t
+        at_deadline = ev.when is not None and not via_trigger
         sub = select(st, [e])
         lvl = float(env.ctx.progress(sub, sim.scene_info())[0])
         sim.disturb(ev.disturbance, [e])
         lvl2 = float(env.ctx.progress(select(sim.state(), [e]), sim.scene_info())[0])
         env.disturb.append({"step": t, "kind": ev.disturbance.kind, "target": ev.disturbance.target,
                             "magnitude": ev.disturbance.magnitude, "level_before": lvl, "level_after": lvl2,
-                            "recovered": None, "recover_step": None})
+                            "recovered": None, "recover_step": None,
+                            "condition_met": ev.when is None or via_trigger, "fired_at_deadline": at_deadline})
         env.trigger_at[i] = -1
         fired = True
     return fired
