@@ -1,0 +1,6 @@
+# Lack-of-progress trigger: the ONLY two settings run on round-two val60 (boss 2026-11-29), written before running.
+# Validation only; Arbiter r2a; everything else identical to the r2a val60 baseline run (46/60).
+# Applied as --set loop.lop_k=K --set loop.lop_m=M. No further tuning on val60 without the boss.
+variants:
+  lop_k3_m10: {lop_k: 3, lop_m: 10}
+  lop_k5_m20: {lop_k: 5, lop_m: 20}

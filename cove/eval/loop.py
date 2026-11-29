@@ -112,6 +112,13 @@ class LoopConfig:
     record_every_ticks: int = 3
     record_every_ticks_disturbed: int = 1
     record_disturbed_window_ticks: int = 10
+    # Lack-of-progress trigger (round 2, VALIDATION variant, default OFF = lop_k 0). Non-privileged inputs only: the
+    # Switcher's own start history and the planner's observed (judged) stage. If the same skill was started lop_k times
+    # in a row with no advance in the observed stage since the first of those starts, that skill is masked from the
+    # option set for lop_m Arbiter ticks (the Arbiter picks its next best); if it triggers again for the same skill
+    # after the mask expired, the decision becomes an escalation (planner refresh). Every firing is in the trace.
+    lop_k: int = 0
+    lop_m: int = 10
 
 
 @dataclass
@@ -260,6 +267,9 @@ class _Env:
     arb_ms: list[float] = field(default_factory=list)
     n_decomp: int = 0
     level: float = 0.0
+    lop_starts: list = field(default_factory=list)  # (skill, observed stage) per start, lack-of-progress trigger
+    lop_mask: dict = field(default_factory=dict)  # skill -> tick index until which it is masked
+    lop_fired: dict = field(default_factory=dict)  # skill -> number of mask firings
     tipped: dict = field(default_factory=dict)  # PRIVILEGED, trace-only (round 2): tipped(obj) of the task's orientable objects
     chunk_start: int | None = None
     chunk_steps: list[int] = field(default_factory=list)  # durations of finished / interrupted chunks
@@ -458,6 +468,38 @@ def run_batch(sim: SimBackend, library: SkillLibrary, episodes: Sequence[EvalEpi
     return out
 
 
+def _observed_stage(env: "_Env"):
+    """The planner's observed stage (Sonnet stage judge / MockPlanner own-head stage): non-privileged."""
+    try:
+        return env.planner.current.planner_meta.get("stage")
+    except AttributeError:
+        return None
+
+
+def _lack_of_progress(env: "_Env", d: Decision, x: ArbiterInput, t: int, cfg: LoopConfig) -> dict | None:
+    """Lack-of-progress trigger (LoopConfig.lop_k > 0): see LoopConfig. Returns the firing record, or None."""
+    if d.action != "interrupt" or d.option_id is None:
+        return None
+    skill = next((o.skill for o in x.options if o.id == d.option_id), None)
+    if skill is None:
+        return None
+    stage = _observed_stage(env)
+    env.lop_starts.append((skill, stage))
+    last = env.lop_starts[-cfg.lop_k:]
+    if len(last) < cfg.lop_k or any(s != skill for s, _ in last) or any(g != last[0][1] for _, g in last):
+        return None
+    env.lop_starts = []
+    tick = t // cfg.arbiter_every
+    n = env.lop_fired.get(skill, 0)
+    if n >= 1 and tick >= env.lop_mask.get(skill, -1):
+        env.lop_fired[skill] = n + 1
+        return {"action": "escalate", "skill": skill, "stage": stage,
+                "why": f"lack of progress: {skill} started {cfg.lop_k}x at observed stage {stage} again after its mask"}
+    env.lop_fired[skill] = n + 1
+    env.lop_mask[skill] = tick + cfg.lop_m
+    return {"action": "mask", "skill": skill, "stage": stage, "until_tick": tick + cfg.lop_m}
+
+
 def _orientable_task_objects(ctx: TaskContext) -> list[str]:
     """Orientable objects (mugs) the task's checkpoints mention; empty for older TaskContexts."""
     from cove.core.predicates import object_names
@@ -572,7 +614,16 @@ def _tick(sim, envs: list[_Env], active: list[int], t: int, tick: int, st, metho
             continue
         os_ = env.planner.current
         cur = env.switcher.state.current_id if (env.running is not None or env.pending is not None) else None
-        xs[e] = ArbiterInput(env.goal, os_.subgoal, list(env.frames), list(os_.options), cur,
+        opts = list(os_.options)
+        if cfg.lop_k > 0:
+            masked = {sk for sk, until in env.lop_mask.items() if t // cfg.arbiter_every < until}
+            if masked:
+                keep = [o for o in opts if o.skill not in masked]
+                if keep:
+                    opts = keep
+                    if cur is not None and cur not in {o.id for o in opts}:
+                        cur = None
+        xs[e] = ArbiterInput(env.goal, os_.subgoal, list(env.frames), opts, cur,
                              proprio=proprio_for(env, t))
         env.n_options.append(len(os_.options))
     # ---- decide (batched where the arbiter supports it and is shared) ----
@@ -628,6 +679,10 @@ def _tick(sim, envs: list[_Env], active: list[int], t: int, tick: int, st, metho
             d = _direct(out, x)
         else:
             d = env.switcher.step(out, x.options)
+        lop_event = _lack_of_progress(env, d, x, t, cfg) if cfg.lop_k > 0 else None
+        if lop_event is not None and lop_event["action"] == "escalate":
+            d = Decision("escalate", None, lop_event["why"])
+            env.switcher.reset()
         rec: dict[str, Any] = {"t": t, "a": d.action, "o": d.option_id, "cur": x.current_option_id,
                                "ver": env.planner.version, "ot": round(float(out.on_track), 3),
                                "gr": round(float(out.goal_reached), 3), "no": round(float(out.no_option), 3),
@@ -636,6 +691,8 @@ def _tick(sim, envs: list[_Env], active: list[int], t: int, tick: int, st, metho
             rec["tip"] = dict(env.tipped)
         if d.reason:
             rec["why"] = d.reason
+        if lop_event is not None:
+            rec["lop"] = lop_event
         if cfg.record_q:
             rec["q"] = [round(float(v), 3) for v in np.asarray(out.q)]
         if out.no_option >= cfg.switch.no_option_threshold:
