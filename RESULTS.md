@@ -255,7 +255,7 @@ Caveats that go with this result (DECISIONS #82):
 5. Each task met only one disturbance kind (make_episodes bug, #64): results are 4 task+disturbance cells.
 6. plate+tip is a skill failure for every method (Arbiter 0/50, greedy 2/50, oracle 1/6 on val; #66).
 7. Simulation only, one scene, scripted skills.
-8. Arbiter latency gate unresolved (below).
+8. Arbiter latency gate: p95 81.3 ms vs 80 ms on the 600-iteration quiet rerun (FAIL by 1.3 ms; below).
 
 ### The failed first kill test (v1), kept
 
