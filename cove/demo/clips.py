@@ -389,6 +389,40 @@ def render_montage(out: Path, plan: list[dict], path: Path) -> Path:
     return w.close()
 
 
+def auto_plan(out: Path) -> list[dict]:
+    """Default ~60-90 s montage: one clean run, the five disturbance clips cut around the disturbance, the failure."""
+    plan: list[dict] = [{"card": "COVE-Arbiter-4B: recovering from disturbances", "s": 4, "lines": [
+        "Sonnet 5.5 planner (~1 Hz) -> COVE-Arbiter LoRA of d3-mini (8.3 Hz: continue / interrupt / escalate) -> skills",
+        "Isaac Lab sim, Franka at a counter. Validation seeds only. Every clip below is CHERRY-PICKED;",
+        "per-clip seed / method / checkpoint / selection rule: README.md next to the videos.",
+        "Overview camera is for viewing only: the models see two head cameras + gripper width / hand position."]}]
+
+    def have(n):
+        return (out / "recordings" / f"{n}.pkl").exists()
+
+    if have("clean_mug_on_plate"):
+        R = Rec(out / "recordings" / "clean_mug_on_plate.pkl")
+        plan.append({"rec": "clean_mug_on_plate", "from_s": 0.0, "to_s": R.end * CONTROL_DT, "caption": "clean run"})
+    for k in ("push", "slip", "tip", "move_target", "ee_bump"):
+        n = f"dist_{k}"
+        if not have(n):
+            continue
+        R = Rec(out / "recordings" / f"{n}.pkl")
+        d = R.dist[0]["step"] * CONTROL_DT if R.dist else 0.0
+        end = R.end * CONTROL_DT
+        plan.append({"rec": n, "from_s": max(0.0, d - 1.6), "to_s": min(end, d + 7.0),
+                     "caption": f"{k.replace('_', ' ')} -> recovery"})
+    if have("fail_tipped_mug"):
+        R = Rec(out / "recordings" / "fail_tipped_mug.pkl")
+        d = R.dist[0]["step"] * CONTROL_DT if R.dist else 0.0
+        plan.append({"card": "An honest failure", "s": 2.5, "lines": [
+            "Tipped mug: the skills cannot set it upright reliably; the Arbiter re-tries regrasp,",
+            "the lack-of-progress trigger masks it and escalates, the planner re-plans, and the loop repeats."]})
+        plan.append({"rec": "fail_tipped_mug", "from_s": max(0.0, d - 1.0), "to_s": d + 9.0,
+                     "caption": "tipped mug -> regrasp loop (fails)"})
+    return plan
+
+
 # --------------------------------------------------------------------------
 # Overview probe
 # --------------------------------------------------------------------------
@@ -505,7 +539,9 @@ def main(argv=None) -> int:
         probe(out)
         return 0
     if a.cmd == "montage":
-        render_montage(out, json.loads(Path(a.plan).read_text()), out / "montage.mp4")
+        plan = auto_plan(out) if a.plan in (None, "auto") else json.loads(Path(a.plan).read_text())
+        (out / "montage_plan.json").write_text(json.dumps(plan, indent=1))
+        render_montage(out, plan, out / "montage.mp4")
         print(f"[clips] wrote {out / 'montage.mp4'}")
         return 0
     specs = json.loads(Path(a.spec).read_text()) if a.spec else []
