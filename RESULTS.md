@@ -256,6 +256,22 @@ Caveats that go with this result (DECISIONS #82):
 6. plate+tip is a skill failure for every method (Arbiter 0/50, greedy 2/50, oracle 1/6 on val; #66).
 7. Simulation only, one scene, scripted skills.
 8. Arbiter latency gate: p95 81.3 ms vs 80 ms on the 600-iteration quiet rerun (FAIL by 1.3 ms; below).
+9. In 13 of the 400 test runs (7 Arbiter, 6 greedy) the disturbance fired at its deadline without its hold
+   condition (see below); excluding them (post-hoc) gives +0.094 [+0.031, +0.157].
+
+### Disturbances that fired at their deadline without their condition (round one, post-hoc)
+
+In the round-one eval, slip / move_target / ee_bump wait for their hold condition and fire at step 450 without
+it if it never holds (e.g. a slip with nothing held). Counted from the test200 traces (disturbance step == 450):
+
+| Arm | Episodes (of 200) | Cells | Successes among them |
+|---|---|---|---|
+| Arbiter v4b | 7 | shelf+move_target 5, bin+slip 2 | 3 |
+| greedy foresight | 6 | shelf+move_target 6 | 1 |
+
+4 episodes have it in both arms. POST-HOC, NOT PRE-DECLARED, descriptive only: excluding the 9 episodes with a
+deadline firing in either arm (n=191), Arbiter 128 vs greedy 110, paired difference +0.094 [+0.031, +0.157]
+(10,000 bootstrap resamples). The pre-declared result above uses all 200 episodes.
 
 ### The failed first kill test (v1), kept
 
