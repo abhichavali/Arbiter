@@ -47,3 +47,12 @@ def test_record_fields(monkeypatch):
     # nothing fires before the deadline without a trigger
     env3 = _env([slip])
     assert not L._fire_disturbances(sim, env3, 0, 449, None) and env3.disturb == []
+
+
+def test_orientable_task_objects():
+    ctx = SimpleNamespace(orientable_objects=frozenset({"mug_0", "mug_1"}),
+                          checkpoints=["holding(mug_0) & ~tipped(mug_0)", "on(mug_0,plate_0) & ~holding(any)"])
+    assert L._orientable_task_objects(ctx) == ["mug_0"]
+    assert L._orientable_task_objects(SimpleNamespace(orientable_objects=frozenset({"mug_0"}),
+                                                      checkpoints=["holding(block_0)"])) == []
+    assert L._orientable_task_objects(SimpleNamespace(checkpoints=["holding(mug_0)"])) == []

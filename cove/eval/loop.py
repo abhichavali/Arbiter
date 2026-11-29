@@ -260,6 +260,7 @@ class _Env:
     arb_ms: list[float] = field(default_factory=list)
     n_decomp: int = 0
     level: float = 0.0
+    tipped: dict = field(default_factory=dict)  # PRIVILEGED, trace-only (round 2): tipped(obj) of the task's orientable objects
     chunk_start: int | None = None
     chunk_steps: list[int] = field(default_factory=list)  # durations of finished / interrupted chunks
     starts: list[tuple[int, tuple]] = field(default_factory=list)  # (step, option key) per start
@@ -457,6 +458,15 @@ def run_batch(sim: SimBackend, library: SkillLibrary, episodes: Sequence[EvalEpi
     return out
 
 
+def _orientable_task_objects(ctx: TaskContext) -> list[str]:
+    """Orientable objects (mugs) the task's checkpoints mention; empty for older TaskContexts."""
+    from cove.core.predicates import object_names
+
+    orient = getattr(ctx, "orientable_objects", frozenset()) or frozenset()
+    names = set().union(*(object_names(c) for c in ctx.checkpoints)) if ctx.checkpoints else set()
+    return sorted(orient & names)
+
+
 def _fire_disturbances(sim, env: _Env, e: int, t: int, st) -> bool:
     fired = False
     for i, ev in enumerate(env.events):
@@ -546,6 +556,7 @@ def _tick(sim, envs: list[_Env], active: list[int], t: int, tick: int, st, metho
         _check_triggers(env, t, sub, scene)
         lvl = float(env.ctx.progress(sub, scene)[0])
         env.level = lvl
+        env.tipped = {o: bool(safe_check(f"tipped({o})", sub, scene)[0]) for o in _orientable_task_objects(env.ctx)}
         for d in env.disturb:  # recovery bookkeeping (scoring only)
             if d["recovered"] is None and (lvl > d["level_before"] + 1e-9 or bool(env.ctx.success(sub, scene)[0])):
                 d["recovered"], d["recover_step"] = True, t
@@ -621,6 +632,8 @@ def _tick(sim, envs: list[_Env], active: list[int], t: int, tick: int, st, metho
                                "ver": env.planner.version, "ot": round(float(out.on_track), 3),
                                "gr": round(float(out.goal_reached), 3), "no": round(float(out.no_option), 3),
                                "ms": round(lat, 2), "lvl": round(env.level, 3)}
+        if env.tipped:  # privileged, record-only (never an input)
+            rec["tip"] = dict(env.tipped)
         if d.reason:
             rec["why"] = d.reason
         if cfg.record_q:
