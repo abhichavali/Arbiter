@@ -532,6 +532,7 @@ def main(argv=None) -> int:
     ap.add_argument("--budget-usd", type=float, default=3.0)
     ap.add_argument("--planner", default=None)
     ap.add_argument("--no-render", action="store_true")
+    ap.add_argument("--readme-extra", default=None, help="markdown file appended to README.md")
     a = ap.parse_args(argv)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -546,7 +547,7 @@ def main(argv=None) -> int:
         return 0
     specs = json.loads(Path(a.spec).read_text()) if a.spec else []
     if a.cmd == "readme":
-        print(write_readme(out, specs))
+        print(write_readme(out, specs, Path(a.readme_extra).read_text() if a.readme_extra else ""))
         return 0
     only = set(a.only.split(",")) if a.only else None
     sel = [s for s in specs if only is None or s["name"] in only or (s.get("pair") in only)]
