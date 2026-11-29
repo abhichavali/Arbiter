@@ -1,0 +1,194 @@
+[
+ {
+  "name": "clean_put_mug_in_bin",
+  "title": "Clean run: put mug in bin",
+  "method": "cove_arbiter",
+  "seed": 1000040,
+  "task": "put_mug_in_bin",
+  "disturbances": [],
+  "selection": "val seed 1000040 (val60 episode of this task family where the Arbiter+LOP run succeeded), re-run here WITHOUT its disturbance"
+ },
+ {
+  "name": "clean_stack_blocks",
+  "title": "Clean run: stack blocks",
+  "method": "cove_arbiter",
+  "seed": 1000021,
+  "task": "stack_blocks",
+  "disturbances": [],
+  "selection": "val seed 1000021 (val60 episode of this task family where the Arbiter+LOP run succeeded), re-run here WITHOUT its disturbance"
+ },
+ {
+  "name": "clean_mug_on_plate",
+  "title": "Clean run: mug on plate",
+  "method": "cove_arbiter",
+  "seed": 1000014,
+  "task": "mug_on_plate",
+  "disturbances": [],
+  "selection": "val seed 1000014 (val60 episode of this task family where the Arbiter+LOP run succeeded), re-run here WITHOUT its disturbance"
+ },
+ {
+  "name": "clean_block_to_shelf",
+  "title": "Clean run: block to shelf",
+  "method": "cove_arbiter",
+  "seed": 1000015,
+  "task": "block_to_shelf",
+  "disturbances": [],
+  "selection": "val seed 1000015 (val60 episode of this task family where the Arbiter+LOP run succeeded), re-run here WITHOUT its disturbance"
+ },
+ {
+  "name": "dist_slip",
+  "title": "Disturbance: slip -> recovery",
+  "method": "cove_arbiter",
+  "from_trace": "/workspace/runs/eval/r2_val60/r2a_lop_k3_m10/traces/disturbance_recovery/cove_arbiter.jsonl",
+  "episode_id": "val_test-01000020-slip",
+  "selection": "val60 episode val_test-01000020-slip: picked among slip episodes where the logged Arbiter+LOP run recovered and succeeded"
+ },
+ {
+  "name": "dist_push",
+  "title": "Disturbance: push -> recovery",
+  "method": "cove_arbiter",
+  "from_trace": "/workspace/runs/eval/r2_val60/r2a_lop_k3_m10/traces/disturbance_recovery/cove_arbiter.jsonl",
+  "episode_id": "val_test-01000044-push",
+  "selection": "val60 episode val_test-01000044-push: picked among push episodes where the logged Arbiter+LOP run recovered and succeeded"
+ },
+ {
+  "name": "dist_tip",
+  "title": "Disturbance: tip -> recovery",
+  "method": "cove_arbiter",
+  "from_trace": "/workspace/runs/eval/r2_val60/r2a_lop_k3_m10/traces/disturbance_recovery/cove_arbiter.jsonl",
+  "episode_id": "val_test-01000045-tip",
+  "selection": "val60 episode val_test-01000045-tip: picked among tip episodes where the logged Arbiter+LOP run recovered and succeeded"
+ },
+ {
+  "name": "dist_move_target",
+  "title": "Disturbance: move target -> recovery",
+  "method": "cove_arbiter",
+  "from_trace": "/workspace/runs/eval/r2_val60/r2a_lop_k3_m10/traces/disturbance_recovery/cove_arbiter.jsonl",
+  "episode_id": "val_test-01000052-move_target",
+  "selection": "val60 episode val_test-01000052-move_target: picked among move_target episodes where the logged Arbiter+LOP run recovered and succeeded"
+ },
+ {
+  "name": "dist_ee_bump",
+  "title": "Disturbance: ee bump -> recovery",
+  "method": "cove_arbiter",
+  "from_trace": "/workspace/runs/eval/r2_val60/r2a_lop_k3_m10/traces/disturbance_recovery/cove_arbiter.jsonl",
+  "episode_id": "val_test-01000036-ee_bump",
+  "selection": "val60 episode val_test-01000036-ee_bump: picked among ee_bump episodes where the logged Arbiter+LOP run recovered and succeeded"
+ },
+ {
+  "name": "sbs_slip_arb",
+  "method": "cove_arbiter",
+  "from_trace": "/workspace/runs/eval/r2_val60/r2a_lop_k3_m10/traces/disturbance_recovery/cove_arbiter.jsonl",
+  "episode_id": "val_test-01000034-slip",
+  "pair": "sbs_slip",
+  "pair_title": "Arbiter vs greedy foresight: slip",
+  "selection": "val60 episode val_test-01000034-slip: logged Arbiter+LOP run succeeded and logged greedy-foresight run did not (8 such episodes of 60; picked to cover different disturbance kinds)"
+ },
+ {
+  "name": "sbs_slip_greedy",
+  "method": "greedy_foresight",
+  "from_trace": "/workspace/runs/eval/r2_val60/greedy/traces/disturbance_recovery/greedy_foresight.jsonl",
+  "episode_id": "val_test-01000034-slip",
+  "pair": "sbs_slip",
+  "pair_title": "Arbiter vs greedy foresight: slip",
+  "selection": "val60 episode val_test-01000034-slip: logged Arbiter+LOP run succeeded and logged greedy-foresight run did not (8 such episodes of 60; picked to cover different disturbance kinds)"
+ },
+ {
+  "name": "sbs_ee_bump_arb",
+  "method": "cove_arbiter",
+  "from_trace": "/workspace/runs/eval/r2_val60/r2a_lop_k3_m10/traces/disturbance_recovery/cove_arbiter.jsonl",
+  "episode_id": "val_test-01000030-ee_bump",
+  "pair": "sbs_ee_bump",
+  "pair_title": "Arbiter vs greedy foresight: ee bump",
+  "selection": "val60 episode val_test-01000030-ee_bump: logged Arbiter+LOP run succeeded and logged greedy-foresight run did not (8 such episodes of 60; picked to cover different disturbance kinds)"
+ },
+ {
+  "name": "sbs_ee_bump_greedy",
+  "method": "greedy_foresight",
+  "from_trace": "/workspace/runs/eval/r2_val60/greedy/traces/disturbance_recovery/greedy_foresight.jsonl",
+  "episode_id": "val_test-01000030-ee_bump",
+  "pair": "sbs_ee_bump",
+  "pair_title": "Arbiter vs greedy foresight: ee bump",
+  "selection": "val60 episode val_test-01000030-ee_bump: logged Arbiter+LOP run succeeded and logged greedy-foresight run did not (8 such episodes of 60; picked to cover different disturbance kinds)"
+ },
+ {
+  "name": "sbs_move_target_arb",
+  "method": "cove_arbiter",
+  "from_trace": "/workspace/runs/eval/r2_val60/r2a_lop_k3_m10/traces/disturbance_recovery/cove_arbiter.jsonl",
+  "episode_id": "val_test-01000003-move_target",
+  "pair": "sbs_move_target",
+  "pair_title": "Arbiter vs greedy foresight: move target",
+  "selection": "val60 episode val_test-01000003-move_target: logged Arbiter+LOP run succeeded and logged greedy-foresight run did not (8 such episodes of 60; picked to cover different disturbance kinds)"
+ },
+ {
+  "name": "sbs_move_target_greedy",
+  "method": "greedy_foresight",
+  "from_trace": "/workspace/runs/eval/r2_val60/greedy/traces/disturbance_recovery/greedy_foresight.jsonl",
+  "episode_id": "val_test-01000003-move_target",
+  "pair": "sbs_move_target",
+  "pair_title": "Arbiter vs greedy foresight: move target",
+  "selection": "val60 episode val_test-01000003-move_target: logged Arbiter+LOP run succeeded and logged greedy-foresight run did not (8 such episodes of 60; picked to cover different disturbance kinds)"
+ },
+ {
+  "name": "sbs_move_target2_arb",
+  "method": "cove_arbiter",
+  "from_trace": "/workspace/runs/eval/r2_val60/r2a_lop_k3_m10/traces/disturbance_recovery/cove_arbiter.jsonl",
+  "episode_id": "val_test-01000023-move_target",
+  "pair": "sbs_move_target2",
+  "pair_title": "Arbiter vs greedy foresight: move target",
+  "selection": "val60 episode val_test-01000023-move_target: logged Arbiter+LOP run succeeded and logged greedy-foresight run did not (8 such episodes of 60; picked to cover different disturbance kinds)"
+ },
+ {
+  "name": "sbs_move_target2_greedy",
+  "method": "greedy_foresight",
+  "from_trace": "/workspace/runs/eval/r2_val60/greedy/traces/disturbance_recovery/greedy_foresight.jsonl",
+  "episode_id": "val_test-01000023-move_target",
+  "pair": "sbs_move_target2",
+  "pair_title": "Arbiter vs greedy foresight: move target",
+  "selection": "val60 episode val_test-01000023-move_target: logged Arbiter+LOP run succeeded and logged greedy-foresight run did not (8 such episodes of 60; picked to cover different disturbance kinds)"
+ },
+ {
+  "name": "sbs_ee_bump2_arb",
+  "method": "cove_arbiter",
+  "from_trace": "/workspace/runs/eval/r2_val60/r2a_lop_k3_m10/traces/disturbance_recovery/cove_arbiter.jsonl",
+  "episode_id": "val_test-01000047-ee_bump",
+  "pair": "sbs_ee_bump2",
+  "pair_title": "Arbiter vs greedy foresight: ee bump",
+  "selection": "val60 episode val_test-01000047-ee_bump: logged Arbiter+LOP run succeeded and logged greedy-foresight run did not (8 such episodes of 60; picked to cover different disturbance kinds)"
+ },
+ {
+  "name": "sbs_ee_bump2_greedy",
+  "method": "greedy_foresight",
+  "from_trace": "/workspace/runs/eval/r2_val60/greedy/traces/disturbance_recovery/greedy_foresight.jsonl",
+  "episode_id": "val_test-01000047-ee_bump",
+  "pair": "sbs_ee_bump2",
+  "pair_title": "Arbiter vs greedy foresight: ee bump",
+  "selection": "val60 episode val_test-01000047-ee_bump: logged Arbiter+LOP run succeeded and logged greedy-foresight run did not (8 such episodes of 60; picked to cover different disturbance kinds)"
+ },
+ {
+  "name": "sbs_move_target3_arb",
+  "method": "cove_arbiter",
+  "from_trace": "/workspace/runs/eval/r2_val60/r2a_lop_k3_m10/traces/disturbance_recovery/cove_arbiter.jsonl",
+  "episode_id": "val_test-01000026-move_target",
+  "pair": "sbs_move_target3",
+  "pair_title": "Arbiter vs greedy foresight: move target",
+  "selection": "val60 episode val_test-01000026-move_target: logged Arbiter+LOP run succeeded and logged greedy-foresight run did not (8 such episodes of 60; picked to cover different disturbance kinds)"
+ },
+ {
+  "name": "sbs_move_target3_greedy",
+  "method": "greedy_foresight",
+  "from_trace": "/workspace/runs/eval/r2_val60/greedy/traces/disturbance_recovery/greedy_foresight.jsonl",
+  "episode_id": "val_test-01000026-move_target",
+  "pair": "sbs_move_target3",
+  "pair_title": "Arbiter vs greedy foresight: move target",
+  "selection": "val60 episode val_test-01000026-move_target: logged Arbiter+LOP run succeeded and logged greedy-foresight run did not (8 such episodes of 60; picked to cover different disturbance kinds)"
+ },
+ {
+  "name": "fail_tipped_mug",
+  "title": "Honest failure: tipped mug, regrasp loop",
+  "method": "cove_arbiter",
+  "from_trace": "/workspace/runs/eval/r2_val60/r2a_lop_k3_m10/traces/disturbance_recovery/cove_arbiter.jsonl",
+  "episode_id": "val_test-01000042-tip",
+  "selection": "val60 episode val_test-01000042-tip: the logged run with the most escalations (41) and lack-of-progress firings - the known tipped-mug failure mode"
+ }
+]
