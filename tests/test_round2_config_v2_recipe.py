@@ -18,3 +18,12 @@ def test_round2_branch_label_equal_v2(cfg):
     assert b == b2
     l2, l = dict(v2["label"]), {k: v for k, v in r2["label"].items() if k not in ROUND2_ONLY}
     assert l == l2, {k: (l.get(k), l2.get(k)) for k in set(l) | set(l2) if l.get(k) != l2.get(k)}
+
+
+def test_baseline_scoring_config_is_round_one_definition():
+    base = yaml.safe_load((ROOT / "configs/round2/data_baseline_scoring.yaml").read_text())
+    up = yaml.safe_load((ROOT / "configs/round2/data_upright_trained.yaml").read_text())
+    assert "escalate_q" not in base["label"] and "retreat_q" not in base["label"]
+    lu = {k: v for k, v in up["label"].items() if k not in ("escalate_q", "retreat_q")}
+    assert base["label"] == lu
+    assert {k: v for k, v in base.items() if k != "label"} == {k: v for k, v in up.items() if k != "label"}
