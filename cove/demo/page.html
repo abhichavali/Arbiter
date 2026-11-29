@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>COVE-Arbiter live demo</title>
+<style>
+:root { --bg:#121418; --panel:#1c1f25; --line:#2c313a; --fg:#e4e6eb; --dim:#8c92a0; --acc:#4f96eb;
+        --prog:#46af5f; --rec:#e8912d; --esc:#a05fc8; --bad:#eb5a3c; --ok:#46be6e; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.35 system-ui, sans-serif; }
+header { padding:8px 16px; border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:baseline; flex-wrap:wrap; }
+header h1 { font-size:17px; margin:0; }
+header .meta { color:var(--dim); font-size:12px; }
+main { display:grid; grid-template-columns: minmax(0, 1fr) 420px; gap:12px; padding:12px 16px; }
+@media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+.panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:12px; }
+.panel h2 { font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--dim); margin:0 0 8px; font-weight:600; }
+#stream { width:100%; border-radius:6px; background:#000; display:block; aspect-ratio:16/9; object-fit:contain; }
+.row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; }
+textarea { width:100%; min-height:54px; background:#0f1115; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:8px; font:inherit; resize:vertical; }
+button, select, input[type=number] { background:#2a2f39; color:var(--fg); border:1px solid #3a404c; border-radius:6px; padding:6px 10px; font:inherit; cursor:pointer; }
+button:hover { background:#353b47; }
+button.primary { background:var(--acc); border-color:var(--acc); color:#fff; }
+button.warn { background:#5a2a24; border-color:#7a3a30; }
+button.dist { background:#3a2424; border-color:#5a3030; }
+button:disabled { opacity:.45; cursor:default; }
+.tag { display:inline-block; padding:1px 7px; border-radius:10px; font-size:12px; font-weight:600; }
+.tag.trained { background:#1f4a2c; color:#9fe0b0; } .tag.outside { background:#5a4214; color:#f5cf86; }
+.tag.impossible { background:#5a2020; color:#f5a6a6; }
+.kv { display:grid; grid-template-columns:110px 1fr; gap:2px 8px; font-size:13px; }
+.kv div:nth-child(odd) { color:var(--dim); }
+.bars .b { display:grid; grid-template-columns: 12px 1fr 90px 40px; gap:6px; align-items:center; font-size:13px; padding:1px 2px; border-radius:4px; }
+.bars .b.run { outline:1px solid #ccc; background:#262a33; }
+.bars .sw { width:8px; height:10px; border-radius:2px; }
+.track { background:#30343d; height:9px; border-radius:3px; position:relative; }
+.fill { height:100%; border-radius:3px; }
+.th { position:absolute; top:-3px; bottom:-3px; width:2px; background:#fff; }
+.gauge { display:grid; grid-template-columns: 100px 1fr 40px; gap:6px; align-items:center; font-size:13px; margin:2px 0; }
+#action { font-weight:700; font-size:15px; padding:6px 8px; border-radius:6px; background:#2a2e37; margin:6px 0 2px; }
+#log { font:12px/1.35 ui-monospace, monospace; max-height:300px; overflow:auto; white-space:pre-wrap; }
+#log .disturbance, #log .inject { color:#ff8a7a; } #log .escalate { color:#c99bf0; } #log .switch { color:#e6b673; }
+#log .plan, #log .judge { color:#8fb9f0; } #log .lop { color:#f0d36c; } #log .end, #log .done { color:#8ee0a6; } #log .error { color:#ff6b6b; }
+.gt { border:1px dashed #6a5a3a; }
+.gt h2 { color:#d8b56a; }
+.small { font-size:12px; color:var(--dim); }
+.split { display:grid; grid-template-columns: 1fr 1fr; gap:12px; }
+@media (max-width: 700px) { .split { grid-template-columns: 1fr; } }
+#head { width:100%; max-width:256px; border-radius:4px; background:#000; image-rendering:auto; }
+.state { font-weight:700; }
+</style>
+</head>
+<body>
+<header>
+  <h1>COVE-Arbiter live demo</h1>
+  <span class="meta" id="meta">connecting…</span>
+</header>
+<main>
+<section>
+  <div class="panel">
+    <h2>Scene (third-person overview camera; the models do not see this view)</h2>
+    <img id="stream" src="/stream.mjpg" alt="live overview camera">
+    <div class="row small"><span id="simt">sim t = 0.00 s</span> · <span id="state" class="state">-</span> · <span id="speedv"></span></div>
+  </div>
+  <div class="split">
+    <div class="panel">
+      <h2>Arbiter input (left head camera, 8 Hz)</h2>
+      <img id="head" alt="head camera">
+      <div class="small">Layers 1–2 see the two head cameras + the robot's own gripper width / hand position (text). Nothing else.</div>
+    </div>
+    <div class="panel gt">
+      <h2>Ground truth (not seen by the model)</h2>
+      <div class="kv" id="gt"></div>
+    </div>
+  </div>
+  <div class="panel">
+    <h2>Event log</h2>
+    <div id="log"></div>
+  </div>
+</section>
+<aside>
+  <div class="panel">
+    <h2>Prompt</h2>
+    <textarea id="prompt" placeholder="e.g. put the red mug in the bin">put the mug in the bin</textarea>
+    <div class="row">
+      <button class="primary" id="run">Run</button>
+      <button id="parseb">Parse only</button>
+      <button class="warn" id="stop">Stop</button>
+      <button id="pause">Pause</button>
+      <label class="small">speed <select id="speed"><option>0.5</option><option selected>1</option><option>2</option></select>×</label>
+    </div>
+    <div id="parsed" class="small">Trained task families: put the mug in the bin · stack block on block · mug upright on the plate · block to the shelf zone. Anything else is labelled "outside trained tasks".</div>
+  </div>
+  <div class="panel">
+    <h2>Scene selector (validation seeds only)</h2>
+    <div class="row"><select id="scene" style="max-width:100%"></select><button id="reset">Reset scene</button></div>
+    <div class="small" id="objs"></div>
+  </div>
+  <div class="panel">
+    <h2>Inject disturbance</h2>
+    <div class="row" id="dists"></div>
+    <div class="row small"><label>magnitude <input id="mag" type="number" min="0.3" max="2" step="0.1" value="1.0" style="width:70px"></label>
+      <span>slip only acts while an object is held</span></div>
+  </div>
+  <div class="panel">
+    <h2>Layer 1 · planner (Sonnet stage judge, ~1 Hz)</h2>
+    <div class="kv" id="plan"></div>
+  </div>
+  <div class="panel">
+    <h2>Layer 2 · Arbiter (8.3 Hz)</h2>
+    <div id="action">-</div>
+    <div class="small" id="why"></div>
+    <div id="gauges"></div>
+    <div class="small" style="margin-top:6px">top options by score (progress <span style="color:var(--prog)">■</span> recovery <span style="color:var(--rec)">■</span> escalate <span style="color:var(--esc)">■</span>; outlined = running)</div>
+    <div class="bars" id="bars"></div>
+  </div>
+  <div class="panel">
+    <h2>Layer 3 · skill</h2>
+    <div class="kv" id="skill"></div>
+  </div>
+</aside>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const KC = {progress:'var(--prog)', recovery:'var(--rec)', escalate:'var(--esc)'};
+const AC = {continue:'#2a2e37', interrupt:'#7a3426', escalate:'#4e2d6a', done:'#1f5a34'};
+let choicesSet = false, distSet = false;
+function esc(s){ return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+async function post(path, body){ const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})}); return r.json(); }
+function kv(el, rows){ el.innerHTML = rows.map(([k,v]) => `<div>${esc(k)}</div><div>${v}</div>`).join(''); }
+function showParsed(p){
+  if (!p) return;
+  const cls = p.status || 'impossible';
+  let h = `<span class="tag ${cls}">${esc(p.label || cls)}</span> <span class="small">parser: ${esc(p.parser)}${p.usd ? ' · $'+Number(p.usd).toFixed(4) : ''}</span>`;
+  if (p.goal_text) h += `<div><b>goal:</b> ${esc(p.goal_text)}</div>`;
+  if (p.subgoals) h += `<div><b>subgoals:</b> ${p.subgoals.map(esc).join(' → ')}</div>`;
+  if (p.plan) h += `<div><b>skill plan:</b> ${p.plan.map(esc).join(', ')}</div>`;
+  if (p.recovery) h += `<div><b>recovery skills:</b> ${p.recovery.map(esc).join(', ')}</div>`;
+  if (p.explanation) h += `<div class="small">${esc(p.explanation)}</div>`;
+  $('parsed').innerHTML = h;
+}
+$('run').onclick = async () => { $('parsed').textContent = 'parsing…'; const r = await post('/api/run', {prompt:$('prompt').value, seed: Number($('scene').value)}); showParsed(r.parsed); if(!r.ok && !r.parsed) $('parsed').textContent = r.error; };
+$('parseb').onclick = async () => { $('parsed').textContent = 'parsing…'; const r = await post('/api/parse', {prompt:$('prompt').value}); if (r.ok) showParsed(r.parsed); else $('parsed').textContent = r.error; };
+$('stop').onclick = () => post('/api/stop');
+$('pause').onclick = () => post('/api/pause');
+$('reset').onclick = () => post('/api/reset', {seed: Number($('scene').value)});
+$('speed').onchange = () => post('/api/speed', {speed: Number($('speed').value)});
+function gauge(name, v, th){ const pct = Math.max(0, Math.min(1, v||0))*100; return `<div class="gauge"><span>${name}</span><div class="track"><div class="fill" style="width:${pct}%;background:var(--acc)"></div><div class="th" style="left:${th*100}%"></div></div><span>${(v??0).toFixed(2)}</span></div>`; }
+async function tick(){
+  let s; try { s = await (await fetch('/status')).json(); } catch(e){ $('meta').textContent = 'disconnected'; return; }
+  if (!choicesSet && s.choices){ $('scene').innerHTML = s.choices.map(c => `<option value="${c.seed}">${esc(c.label)}</option>`).join(''); if (s.seed) $('scene').value = s.seed; choicesSet = true; }
+  if (!distSet && s.dist_kinds){ $('dists').innerHTML = s.dist_kinds.map(k => `<button class="dist" data-k="${k}">${k}</button>`).join(''); document.querySelectorAll('#dists button').forEach(b => b.onclick = async () => { const r = await post('/api/disturb', {kind:b.dataset.k, magnitude:Number($('mag').value)}); if(!r.ok) alert(r.error); }); distSet = true; }
+  $('meta').textContent = `backend=${s.backend} · planner=${s.planner} · method=${s.method} · checkpoint=${s.checkpoint || '-'} · lack-of-progress K=${s.loop?.lop_k},M=${s.loop?.lop_m} · API spend (demo ledger) $${(s.usd_total||0).toFixed(3)}`;
+  $('simt').textContent = `sim t = ${(s.t||0).toFixed(2)} s`;
+  $('state').textContent = (s.state || '-') + (s.paused ? ' (paused)' : '') + (s.task ? ` · task ${s.task}` : '') + (s.seed ? ` · seed ${s.seed}` : '');
+  $('speedv').textContent = `real-time × ${s.speed}`;
+  $('run').disabled = !!s.running;
+  if (s.scene) $('objs').innerHTML = 'objects in this layout (ground truth): ' + s.scene.objects.filter(o => o.present !== false).map(o => esc(o.description)).join(', ');
+  const p = s.planner;
+  if (p) kv($('plan'), [['goal', esc(p.goal)], ['stage', `${p.stage ?? '-'} / ${p.subgoals.length} ${p.pending ? '(new plan pending)' : ''}`], ['subgoal', esc(p.subgoal)],
+      ['subgoals', p.subgoals.map((t,i) => i === p.stage ? `<b>${esc(t)}</b>` : esc(t)).join(' → ')], ['option set', `v${p.version}, ${p.n_options} options`],
+      ['judge calls', `${p.calls} · $${(p.usd||0).toFixed(3)} this episode`],
+      ['last judgments', (p.judge||[]).slice(-3).map(j => `t=${(j.step*0.02).toFixed(1)}s → ${j.stage ?? 'fail'} (${j.conf||'-'})`).join('<br>')]]);
+  else kv($('plan'), [['', 'no episode yet']]);
+  const a = s.arbiter;
+  if (a){
+    $('action').textContent = a.action.toUpperCase() + (a.pending ? ` → ${a.pending}` : '');
+    $('action').style.background = AC[a.action] || '#2a2e37';
+    $('why').textContent = `${a.why || ''} · tick t=${a.tick_t}s · ${a.ms ?? '-'} ms · escalations ${a.n_escalations} · starts ${a.n_switches}` + (Object.keys(a.lop_masked||{}).length ? ` · masked (lack of progress): ${Object.keys(a.lop_masked).join(', ')}` : '');
+    $('gauges').innerHTML = gauge('on_track', a.on_track, a.thresholds.on_track) + gauge('goal_reached', a.goal_reached, a.thresholds.goal_reached) + gauge('no_option', a.no_option, a.thresholds.no_option);
+    $('bars').innerHTML = (a.top||[]).map(o => `<div class="b ${o.running?'run':''}"><span class="sw" style="background:${KC[o.kind]||'#888'}"></span><span>${o.chosen?'→ ':''}${esc(o.label)}</span><div class="track"><div class="fill" style="width:${Math.max(0,Math.min(1,o.q))*100}%;background:${KC[o.kind]||'#888'}"></div></div><span>${o.q.toFixed(2)}</span></div>`).join('');
+    kv($('skill'), [['running', esc(a.running || '-')], ['pending switch', esc(a.pending || '-')], ['lop firings', esc(JSON.stringify(a.lop_fired||{}))]]);
+  }
+  const g = s.ground_truth;
+  if (g) kv($('gt'), [['task progress', g.progress.toFixed(2)], ['success', g.success ? `yes (t=${g.success_t}s)` : 'no'], ['tipped', esc(JSON.stringify(g.tipped))],
+      ['disturbances', g.disturbances.map(d => `${esc(d.kind)} @${(d.step*0.02).toFixed(1)}s: ${d.recovered === null ? 'recovering…' : d.recovered ? 'recovered' : 'not recovered'}`).join('<br>') || '-']]);
+  else kv($('gt'), [['', 'no episode yet']]);
+  if (s.parsed && !$('parsed').dataset.fixed) {}
+  const lg = $('log'); const atBottom = lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 5;
+  lg.innerHTML = (s.events||[]).map(e => `<div class="${e.kind}">[${e.wall}] t=${e.t.toFixed(2)}s ${esc(e.text)}</div>`).join('');
+  if (atBottom) lg.scrollTop = lg.scrollHeight;
+  $('head').src = '/head.jpg?' + Date.now();
+}
+setInterval(tick, 400); tick();
+</script>
+</body>
+</html>
