@@ -180,14 +180,14 @@ def draw_overlay(im: Image.Image, R: Rec, t: int, compact: bool = False, show_he
     # ---- top-right: time + head cam
     tt = f"t = {t * CONTROL_DT:5.2f} s"
     tw = d.textlength(tt, font=f_b)
-    _box(d, [W - tw - int(20 * k), 0, W, f_b.size + int(14 * k)])
-    d.text((W - tw - int(10 * k), int(6 * k)), tt, font=f_b, fill=(255, 255, 255))
+    _box(d, [W - tw - int(30 * k), 0, W, f_b.size + int(16 * k)])
+    d.text((W - tw - int(18 * k), int(6 * k)), tt, font=f_b, fill=(255, 255, 255))
     if show_head:
         hd = R.head(t)
         if hd is not None:
             hs = int(200 * k) if not compact else int(170 * k)
             hd = hd.resize((hs, hs), Image.BILINEAR)
-            x0, y0 = W - hs - int(10 * k), f_b.size + int(22 * k)
+            x0, y0 = W - hs - int(10 * k), f_b.size + int(40 * k)
             _box(d, [x0 - 4, y0 - int(18 * k), x0 + hs + 4, y0 + hs + 4])
             d.text((x0, y0 - int(17 * k)), "Arbiter input (left eye)", font=f_s, fill=(220, 220, 220))
             im.paste(hd, (x0, y0))
@@ -287,10 +287,14 @@ def title_card(size, title: str, lines: Sequence[str]) -> Image.Image:
     y = int(H * 0.18)
     d.text((int(60 * k), y), title, font=f1, fill=(240, 240, 245))
     y += f1.size + int(30 * k)
+    from cove.eval.video import _wrap
+
     for ln in lines:
-        d.text((int(60 * k), y), _fit(d, ln, f2, W - int(120 * k)), font=f2,
-               fill=(255, 205, 120) if ln.startswith("CHERRY") else (210, 214, 222))
-        y += f2.size + int(14 * k)
+        for i, sub in enumerate(_wrap(d, ln, f2, W - int(120 * k), 3)):
+            d.text((int(60 * k) + (int(24 * k) if i else 0), y), sub, font=f2,
+                   fill=(255, 205, 120) if ln.startswith("CHERRY") else (210, 214, 222))
+            y += f2.size + int(8 * k)
+        y += int(6 * k)
     d.text((int(60 * k), H - int(50 * k)), "COVE-Arbiter-4B demo · Isaac Lab sim · re-simulated for video, not an evaluation result",
            font=_font(int(14 * k)), fill=(140, 146, 158))
     return im

@@ -19,7 +19,7 @@ import numpy as np
 # Picked on the box from rendered candidates (scripts in cove.demo.clips --probe-overview).
 PRESETS: dict[str, tuple[tuple[float, float, float], tuple[float, float, float], float]] = {
     # name: (eye, look_at, hfov_deg)
-    "front_right": ((1.15, -0.72, 0.80), (0.38, 0.05, 0.10), 66.0),
+    "front_right": ((1.18, -0.78, 1.00), (0.42, 0.02, 0.0), 70.0),
     "front_left": ((1.05, 0.80, 0.62), (0.45, -0.02, 0.02), 62.0),
     "side_right": ((0.50, -1.05, 0.55), (0.48, 0.00, 0.02), 66.0),
     "behind_high": ((-0.45, 0.0, 0.95), (0.55, 0.0, 0.0), 60.0),
