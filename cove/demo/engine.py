@@ -103,9 +103,15 @@ class LiveSim:
             self._eng._on_reset()
 
     def step(self, actions):
+        t0 = time.perf_counter()
         self._sim.step(actions)
+        t1 = time.perf_counter()
         self.t += 1
+        self._eng._prof["step"] += t1 - t0
+        self._eng._prof["between"] += t0 - self._eng._prof_last if self._eng._prof_last else 0.0
         self._eng._after_step(self.t)
+        self._eng._prof["n"] += 1
+        self._eng._prof_last = time.perf_counter()
 
 
 class _Tap:
@@ -187,6 +193,8 @@ class Engine:
         self.parsed: dict[str, Any] | None = None
         self.method_name = "cove_arbiter"
         self._next = 0.0
+        self._prof = {"step": 0.0, "between": 0.0, "overview": 0.0, "n": 0}
+        self._prof_last = 0.0
         self._seen = {"ticks": 0, "osets": 0, "dist": 0, "judge": 0}
         self.rec_frames: list[tuple[int, bytes]] = []
         self.rec_status: list[tuple[int, dict]] = []
@@ -307,6 +315,8 @@ class Engine:
         self._ev("run", f"{method} on {task} (seed {seed})")
         self.running = True
         self._next = time.perf_counter()
+        self._prof = {"step": 0.0, "between": 0.0, "overview": 0.0, "n": 0}
+        self._prof_last = 0.0
         usd0 = self.spend()
         res, aborted = None, False
         try:
@@ -377,7 +387,9 @@ class Engine:
                      f"(magnitude {d['magnitude']:.1f})" + (" -- slip only acts while the object is held"
                                                             if d["kind"] == "slip" else ""))
         if t % self.ov_every == 0:
+            t0 = time.perf_counter()
             self._publish_frame(t=t)
+            self._prof["overview"] += time.perf_counter() - t0
         if t % ARBITER_EVERY == 1 or t == 1:  # right after the tick at t-1 was decided and applied
             self._refresh_status(t)
         if self.realtime:
@@ -445,7 +457,9 @@ class Engine:
                                        "lop_k": self.lc.lop_k, "lop_m": self.lc.lop_m,
                                        "planner_period_s": self.lc.planner_period_steps * CONTROL_DT,
                                        "planner_latency_s": self.lc.planner_latency_steps * CONTROL_DT},
-                              "scene": self.scene_dict() if self.seed is not None else None}
+                              "scene": self.scene_dict() if self.seed is not None else None,
+                              "perf_ms_per_step": {k: round(1e3 * v / max(1, self._prof["n"]), 1)
+                                                   for k, v in self._prof.items() if k != "n"}}
         if env is None:
             with self.lock:
                 self.status = st
