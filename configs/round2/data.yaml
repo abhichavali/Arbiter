@@ -38,8 +38,8 @@ collect:
   perception: true
 
 branch:
-  rollouts: 3
-  follow_up_horizon: 120           # greedy scripted-plan continuation after the chunk (0 = chunk only)
+  rollouts: 3                      # round 2: v2 recipe (data_v2_fu250.yaml) uses 4; 3 saves a quarter of branching time (boss 2026-11-29)
+  follow_up_horizon: 250           # = v2 recipe (data_v2_fu250.yaml); v1's 120 left upright on a lying mug at q~0.05 (round 2 batch 1)
   min_chunk_steps: 6
   action_noise_std: 0.05
   dynamics_noise: 0.05
@@ -72,11 +72,14 @@ label:
   good_thresh: 0.5
   safe_default_q: 0.2
   examples_per_state: 2
+  goal_pos_extra_examples: 3       # = v2 recipe
   no_option_example_prob: 0.3
   subset_min: 4
   subset_max: 16                   # = configs/arbiter.yaml prompt.max_options (K <= 16)
   scripted_include_prob: 0.8
   goal_reached_soft: 1.0
+  escalate_q: 0.05                 # = v2 recipe (v1: escalate = no_option won 268/330 tipped-mug plate states)
+  retreat_q: 0.03                  # = v2 recipe
 
 # Scripted plans per task: behaviour policy during collection, greedy follow-up during branching,
 # and the MockPlanner script. Skill names must exist in the library (missing ones are skipped).
