@@ -92,9 +92,9 @@ UR10E_2F85 = RobotSpec(
                         "elbow": {"stiffness": 6000.0, "damping": 300.0},
                         "wrist": {"stiffness": 4000.0, "damping": 200.0}},
     latch_vel=0.004,
-    seed_joint_pos={"shoulder_pan_joint": 0.0, "shoulder_lift_joint": -1.9, "elbow_joint": 1.9,
+    seed_joint_pos={"shoulder_pan_joint": 0.0, "shoulder_lift_joint": -1.5, "elbow_joint": 1.7,
                     "wrist_1_joint": -1.5708, "wrist_2_joint": -1.5708, "wrist_3_joint": 0.0},
-    base_pos=(-0.10, 0.0, 0.0),
+    base_pos=(-0.30, 0.0, 0.0),  # -0.10 folded the arm so tightly that a finger pressed on the forearm (box 2)
 )
 
 ROBOTS: dict[str, RobotSpec] = {r.name: r for r in (UR10E_2F85,)}
