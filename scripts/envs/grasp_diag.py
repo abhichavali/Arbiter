@@ -39,6 +39,7 @@ def main(argv=None) -> int:
     ap.add_argument("--every", type=int, default=10)
     ap.add_argument("--seed", type=int, default=11600000)
     ap.add_argument("--then", default=None, help="second skill after the first (e.g. lift)")
+    ap.add_argument("--simcfg", nargs="*", default=[], help="IsaacSimCfg overrides key=value (python literal)")
     ap.add_argument("--hold-close", action="store_true", help="instead of skills: hold position, close gripper")
     ap.add_argument("--shots", default=None, help="dir: save close-up side/front frames of env 1 every --every steps")
     a = ap.parse_args(argv)
@@ -56,7 +57,10 @@ def main(argv=None) -> int:
 
         sim = make_sim("isaac", B, sc.name, render_hw=(384, 384))
     else:
-        sim = IsaacSim(sc, num_envs=B, cfg=IsaacSimCfg(cameras=False))
+        import ast
+
+        kw = {k: ast.literal_eval(v) for k, v in (x.split("=", 1) for x in a.simcfg)}
+        sim = IsaacSim(sc, num_envs=B, cfg=IsaacSimCfg(cameras=False, **kw))
     print("home residual", sim.home_calib_residual, flush=True)
     lib = load_library(dc.library, True)
     info = sim.scene_info()
