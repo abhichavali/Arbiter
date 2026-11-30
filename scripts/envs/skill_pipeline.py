@@ -40,7 +40,7 @@ def main(argv=None) -> int:
     ap.add_argument("--dir", required=True)
     ap.add_argument("--only", nargs="*", default=None)
     ap.add_argument("--skip_train", action="store_true")
-    ap.add_argument("--recipe_extra", nargs="*", default=[], help="smoke only (e.g. --teacher_iters 2)")
+    ap.add_argument("--recipe_extra", default="", help="smoke only, one string (e.g. \"--teacher_iters 2\")")
     a = ap.parse_args(argv)
     from cove.coevolve.verifier import SonnetVerifier, write_success
     from cove.envs.scenes import get_scene
@@ -83,7 +83,7 @@ def main(argv=None) -> int:
         out = d / "train" / spec.name
         t0 = time.time()
         cmd = [sys.executable, "-m", "cove.skills.rl.train", "--spec", str(vf), "--out", str(out), *RECIPE,
-               *a.recipe_extra]
+               *a.recipe_extra.split()]
         with open(out.with_suffix(".log"), "w") as logf:
             rc = subprocess.run(cmd, stdout=logf, stderr=subprocess.STDOUT).returncode
         row["train"] = {"rc": rc, "wall_min": round((time.time() - t0) / 60.0, 2), "cmd": " ".join(cmd[2:])}
