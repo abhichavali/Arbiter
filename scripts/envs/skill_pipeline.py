@@ -16,9 +16,14 @@ import sys
 import time
 from pathlib import Path
 
+RECIPE_PILOT = ["--scene", "kitchen", "--teacher_library", "cove.skills.round2_library:library_upright_trained",
+                "--robust", "recipe_env3", "--num_envs", "512", "--rollout_steps", "32", "--teacher_iters", "600",
+                "--student_iters", "150", "--eval_episodes", "256"]
+# post-pilot uniform rule (boss 2026-11-30; docs/SKILL_RL_RECIPE_ENV3.md): early stop at rolling-20 >= 0.85, cap 450,
+# student 100; eval and tiers unchanged
 RECIPE = ["--scene", "kitchen", "--teacher_library", "cove.skills.round2_library:library_upright_trained",
-          "--robust", "recipe_env3", "--num_envs", "512", "--rollout_steps", "32", "--teacher_iters", "600",
-          "--student_iters", "150", "--eval_episodes", "256"]
+          "--robust", "recipe_env3", "--num_envs", "512", "--rollout_steps", "32", "--teacher_iters", "450",
+          "--early_stop", "0.85", "--student_iters", "100", "--eval_episodes", "256"]
 ANTHROPIC_JOB_CAP = 7.0
 
 

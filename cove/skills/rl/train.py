@@ -106,6 +106,8 @@ def parse(argv=None) -> argparse.Namespace:
     ap.add_argument("--scene", default="counter", help="cove.envs.scenes name (env 3: kitchen)")
     ap.add_argument("--teacher_library", default=None,
                     help="module:function SkillLibrary for start-state prefixes (default: the level's library)")
+    ap.add_argument("--early_stop", type=float, default=0.0,
+                    help="stop the teacher when the 20-iteration rolling success reaches this (0 = off)")
     ap.add_argument("--robust", choices=["off", "recipe_env3"], default="off",
                     help="recipe-wide robustness (docs/SKILL_RL_RECIPE_ENV3.md); also evaluates nominal+perturbed")
     ap.add_argument("--gpus", type=float, default=1.0)
@@ -282,6 +284,14 @@ def main(argv=None) -> dict[str, Any]:
                 state["teacher_it"] += 1
                 log({"stage": "teacher", "it": state["teacher_it"], **st})
                 maybe_ck()
+                if a.early_stop:  # post-pilot uniform rule (docs/SKILL_RL_RECIPE_ENV3.md)
+                    hist = state.setdefault("succ_hist", [])
+                    hist.append(float(np.mean([v for k, v in st.items() if k.startswith("success/")] or [0.0])))
+                    if len(hist) >= 20 and float(np.mean(hist[-20:])) >= a.early_stop:
+                        state["early_stopped_at"] = state["teacher_it"]
+                        print(f"[train] early stop: rolling-20 teacher success {np.mean(hist[-20:]):.3f} >= "
+                              f"{a.early_stop} at iteration {state['teacher_it']}", flush=True)
+                        break
         if a.stage in ("student", "both") and not stop["flag"] and status == "done":
             ac.obs_norm.frozen = True
             if dag is None:

@@ -84,3 +84,19 @@ bump (1-2 cm, `ee_bump` at magnitude 0.35-0.65), chosen 50/50.
   (`cove/skills/rl/env.py: RobustConfig.recipe_env3()`; off by default so env 1 is unchanged).
 - to add: scene/robot selection in `train.py` (it hard-codes the env-1 counter), perturbed evaluation pass, card
   annotation.
+
+## Post-pilot change (boss decision 2026-11-30, BEFORE any mass-production authoring is trained)
+Stated change, applied uniformly to every skill trained after the pilot; the 3 pilot skills
+(hover_aligned_for_grasp, grasp_and_lift, place_at_destination) stay as trained under the ORIGINAL budget
+(600 teacher / 150 student iterations) and are marked so on their cards and in the ledger.
+- Teacher stops at the first iteration where the 20-iteration rolling teacher success reaches **0.85**, or at
+  **450** iterations, whichever comes first (`train.py --early_stop 0.85 --teacher_iters 450`).
+- Student: **100** DAgger iterations.
+- Evaluation (256 nominal + 256 perturbed held-out episodes, Sonnet predicate) and both tiers (pass: perturbed
+  >= 0.60; robust: perturbed >= 0.80 and nominal >= 0.90) are unchanged.
+Pilot evidence: rolling-20 teacher success first reached 0.85 at iteration 20 (hover), 302 (grasp), 497 (place;
+max 0.874); all three students reached the robust tier (perturbed 1.00 / 0.923 / 1.00) under the original budget.
+Cost: alone ~85 GPU-min per skill under the original budget; estimated ~45 with this rule. Throughput: one skill
+alone 2764 env-steps/s, three in parallel 3230 combined (1.17x): skills are trained one or two at a time.
+Start banks (boss 2026-11-30): scripted privileged prefixes only where no passed RL predecessor exists; otherwise
+the bank is built from RL rollouts (plus the disturbed / interrupted mix); the bank source is recorded per skill.
