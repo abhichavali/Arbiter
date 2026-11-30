@@ -69,8 +69,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not cfg.get("require_code_md5"):
             raise SystemExit("[provenance] REFUSING TO RUN: test block offset>=100 needs --set require_code_md5=<md5> "
                              "(see runs/eval/test200/PREDECLARED_TEST200.json)")
+    # envs 2/3: ANY test-split run on Isaac (every offset) needs the environment pin (no test episode before the go)
+    if a.backend == "isaac" and cfg.get("env_id") and cfg.get("eval_split", "test") == "test":
+        if not cfg.get("require_code_md5_env"):
+            raise SystemExit(f"[provenance] REFUSING TO RUN: {cfg.get('env_id')} test split needs "
+                             "--set require_code_md5_env=<md5> (pre-declared test only)")
     require(cfg.get("require_code_md5"))
     require_v2(cfg.get("require_code_md5_v2"))  # round 2: also pins data engine / planner / eval configs
+    from .provenance import require_env
+
+    require_env(cfg.get("env_id"), cfg.get("require_code_md5_env"))  # envs 2/3: per-environment pin
     exps = resolve(a.exp)
     lvl = f"_{a.level}" if a.level else ""
     out = Path(a.out or f"runs/eval/{a.backend}{lvl}{'_smoke' if a.smoke else ''}/{time.strftime('%Y%m%d_%H%M%S')}")

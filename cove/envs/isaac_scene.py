@@ -203,6 +203,40 @@ class IsaacSceneSpec:
         return np.asarray(eye, float), np.asarray(tgt, float)
 
 
+@dataclass(frozen=True)
+class DecorSpec:
+    """Visual-only geometry (envs 2/3: cove.envs.scenes_extra.Decor); not an object, not in SceneInfo."""
+
+    name: str
+    shape: str  # box | cylinder | sphere
+    size: tuple[float, float, float]
+    pos: tuple[float, float, float]
+    color: tuple[float, float, float]
+    yaw: float = 0.0
+    roughness: float = 0.6
+    metallic: float = 0.0
+    collide: bool = False
+    parent: str | None = None  # object name: child prim of that object (moves with it); pos relative to its centre
+
+
+@dataclass(frozen=True)
+class StyledIsaacSceneSpec(IsaacSceneSpec):
+    """IsaacSceneSpec + render-only style (envs 2/3). Built by ``spec_from_config`` ONLY for configs with a
+    ``style`` (scenes_extra.StyledSceneConfig); environment 1 keeps the plain IsaacSceneSpec, so its spec and
+    scene are unchanged. ``build_scene_cfg`` reads these fields with getattr defaults equal to env 1's values."""
+
+    counter_roughness: float = 0.7
+    counter_mdl: str | None = None
+    cabinet_color: tuple[float, float, float] | None = None
+    floor_color: tuple[float, float, float] | None = None
+    dome_intensity: float = 800.0
+    dome_color: tuple[float, float, float] = (0.9, 0.9, 0.95)
+    light_pos: tuple[float, float, float] | None = None
+    light_tint: tuple[float, float, float] = (1.0, 1.0, 1.0)
+    decor: tuple[DecorSpec, ...] = ()
+    env_id: str = ""
+
+
 # --------------------------------------------------------------------------
 # Adapter from cove/envs/scenes.py configs (duck-typed so either side can evolve)
 # --------------------------------------------------------------------------
@@ -290,6 +324,9 @@ def spec_from_config(cfg: Any, camera: CameraSpec | None = None) -> IsaacSceneSp
             camera = _replace_cam(camera, **ckw)
         elif isinstance(c, CameraSpec):
             camera = c
+    style = _get(cfg, "style")
+    if style is not None:  # envs 2/3 only (scenes_extra.StyledSceneConfig); env 1 never takes this branch
+        return _styled_spec(cfg, style, objs, table_z, rnd, camera, kw2)
     return IsaacSceneSpec(
         scene=str(_get(cfg, "scene", "name")),
         objects=tuple(objs),
@@ -299,6 +336,38 @@ def spec_from_config(cfg: Any, camera: CameraSpec | None = None) -> IsaacSceneSp
         randomization=rnd,
         camera=camera,
         **kw2,
+    )
+
+
+def _styled_spec(cfg: Any, style: Any, objs: list, table_z: float, rnd: RandomizationSpec, camera: CameraSpec,
+                 kw2: dict) -> StyledIsaacSceneSpec:
+    t3 = lambda v: None if v is None else tuple(float(x) for x in v)  # noqa: E731
+    decor = tuple(DecorSpec(name=str(_get(d, "name")), shape=str(_get(d, "shape", default="box")),
+                            size=t3(_get(d, "size")), pos=t3(_get(d, "pos")), color=t3(_get(d, "color")),
+                            yaw=float(_get(d, "yaw", default=0.0)), roughness=float(_get(d, "roughness", default=0.6)),
+                            metallic=float(_get(d, "metallic", default=0.0)),
+                            collide=bool(_get(d, "collide", default=False)), parent=_get(d, "parent"))
+                  for d in (_get(style, "decor") or ()))
+    kw = dict(kw2)
+    for f in ("counter_color", "backdrop_color"):
+        if _get(style, f) is not None:
+            kw[f] = t3(_get(style, f))
+    return StyledIsaacSceneSpec(
+        scene=str(_get(cfg, "scene", "name")),
+        objects=tuple(objs),
+        workspace_lo=tuple(float(x) for x in _get(cfg, "workspace_lo")),  # type: ignore[arg-type]
+        workspace_hi=tuple(float(x) for x in _get(cfg, "workspace_hi")),  # type: ignore[arg-type]
+        table_z=table_z, randomization=rnd, camera=camera,
+        counter_roughness=float(_get(style, "counter_roughness", default=0.7)),
+        counter_mdl=_get(style, "counter_mdl"),
+        cabinet_color=t3(_get(style, "cabinet_color")),
+        floor_color=t3(_get(style, "floor_color")),
+        dome_intensity=float(_get(style, "dome_intensity", default=800.0)),
+        dome_color=t3(_get(style, "dome_color")) or (0.9, 0.9, 0.95),
+        light_pos=t3(_get(style, "light_pos")),
+        light_tint=t3(_get(style, "light_tint")) or (1.0, 1.0, 1.0),
+        decor=decor, env_id=str(_get(cfg, "env_id", default="")),
+        **kw,
     )
 
 
@@ -494,6 +563,8 @@ def shader_paths(spec: IsaacSceneSpec, env_idx: int) -> dict[str, list[str]]:
     base = f"/World/envs/env_{env_idx}"
     out: dict[str, list[str]] = {"counter": [f"{base}/Counter/geometry/material/Shader",
                                              f"{base}/Cabinet/geometry/material/Shader"]}
+    if isinstance(spec, StyledIsaacSceneSpec) and spec.cabinet_color is not None:
+        out["counter"] = out["counter"][:1]  # envs 2/3: the cabinet keeps its own colour
     if spec.backdrop:
         out["backdrop"] = [f"{base}/Backdrop_{k}/geometry/material/Shader" for k in range(3)]
     for o in spec.objects:
@@ -541,10 +612,14 @@ def build_scene_cfg(spec: IsaacSceneSpec, num_envs: int, env_spacing: float = 3.
         setattr(cfg, name, value)
 
     gz = spec.ground_z
-    add("ground", AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg(),
+    styled = isinstance(spec, StyledIsaacSceneSpec)  # envs 2/3; env 1 builds exactly as in round two
+    floor = getattr(spec, "floor_color", None)
+    add("ground", AssetBaseCfg(prim_path="/World/ground",
+                               spawn=sim_utils.GroundPlaneCfg(color=floor) if floor is not None else sim_utils.GroundPlaneCfg(),
                                init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, 0.0, gz))))
     add("dome", AssetBaseCfg(prim_path="/World/DomeLight",
-                             spawn=sim_utils.DomeLightCfg(intensity=800.0, color=(0.9, 0.9, 0.95))))
+                             spawn=sim_utils.DomeLightCfg(intensity=spec.dome_intensity if styled else 800.0,
+                                                          color=spec.dome_color if styled else (0.9, 0.9, 0.95))))
     robot = FRANKA_PANDA_HIGH_PD_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
     robot.init_state.pos = (0.0, 0.0, tz)
     if finger_effort is not None:
@@ -565,7 +640,8 @@ def build_scene_cfg(spec: IsaacSceneSpec, num_envs: int, env_spacing: float = 3.
             size=(sx, sy, COUNTER_SLAB),
             collision_props=sim_utils.CollisionPropertiesCfg(),
             physics_material=sim_utils.RigidBodyMaterialCfg(static_friction=0.8, dynamic_friction=0.7),
-            visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=spec.counter_color, roughness=0.7),
+            visual_material=(_counter_material(sim_utils, spec) if styled else
+                             sim_utils.PreviewSurfaceCfg(diffuse_color=spec.counter_color, roughness=0.7)),
         ),
         init_state=AssetBaseCfg.InitialStateCfg(pos=(cx, cy, tz - COUNTER_SLAB / 2.0)),
     ))
@@ -573,7 +649,7 @@ def build_scene_cfg(spec: IsaacSceneSpec, num_envs: int, env_spacing: float = 3.
     add("cabinet", AssetBaseCfg(  # visual only: absent objects are parked on the floor inside it
         prim_path="{ENV_REGEX_NS}/Cabinet",
         spawn=sim_utils.CuboidCfg(size=(sx - 0.02, sy - 0.02, cab_h), visual_material=sim_utils.PreviewSurfaceCfg(
-            diffuse_color=spec.counter_color, roughness=0.8)),
+            diffuse_color=(spec.cabinet_color or spec.counter_color) if styled else spec.counter_color, roughness=0.8)),
         init_state=AssetBaseCfg.InitialStateCfg(pos=(cx, cy, gz + cab_h / 2.0)),
     ))
 
@@ -604,7 +680,15 @@ def build_scene_cfg(spec: IsaacSceneSpec, num_envs: int, env_spacing: float = 3.
 
     add("light", AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Light",
                               spawn=sim_utils.SphereLightCfg(intensity=LIGHT_BASE_INTENSITY, radius=0.1, color=(1.0, 0.97, 0.92)),
-                              init_state=AssetBaseCfg.InitialStateCfg(pos=(cx - 0.2, 0.3, tz + 1.2))))
+                              init_state=AssetBaseCfg.InitialStateCfg(
+                                  pos=(spec.light_pos if styled and spec.light_pos else (cx - 0.2, 0.3, tz + 1.2)))))
+    if styled:
+        for d in spec.decor:  # visual-only geometry (static colliders only if d.collide)
+            under = f"{_prim(d.parent)}/" if d.parent else ""  # child of a (kinematic) object: moves with it
+            add(f"decor_{_prim(d.name)}", AssetBaseCfg(
+                prim_path="{ENV_REGEX_NS}/" + f"{under}Decor_{_prim(d.name)}", spawn=_decor_spawner(sim_utils, d),
+                init_state=AssetBaseCfg.InitialStateCfg(pos=tuple(d.pos),
+                                                        rot=tuple(quat_from_axis_angle((0, 0, 1), d.yaw)))))
 
     if not cameras:
         return cfg
@@ -633,6 +717,28 @@ def build_scene_cfg(spec: IsaacSceneSpec, num_envs: int, env_spacing: float = 3.
             width=cam.wrist_width, height=cam.wrist_height, update_period=0.0,
         ))
     return cfg
+
+
+def _counter_material(sim_utils: Any, spec: "StyledIsaacSceneSpec"):
+    """Counter-top material of a styled scene: MDL (nucleus) if configured, else a preview surface."""
+    if spec.counter_mdl:
+        from isaaclab.utils.assets import NVIDIA_NUCLEUS_DIR
+
+        return sim_utils.MdlFileCfg(mdl_path=spec.counter_mdl.replace("{NVIDIA_NUCLEUS_DIR}", NVIDIA_NUCLEUS_DIR),
+                                    project_uvw=True)
+    return sim_utils.PreviewSurfaceCfg(diffuse_color=spec.counter_color, roughness=spec.counter_roughness)
+
+
+def _decor_spawner(sim_utils: Any, d: DecorSpec):
+    vis = sim_utils.PreviewSurfaceCfg(diffuse_color=tuple(d.color), roughness=d.roughness, metallic=d.metallic)
+    kw: dict[str, Any] = {"visual_material": vis}
+    if d.collide:
+        kw["collision_props"] = sim_utils.CollisionPropertiesCfg()
+    if d.shape == "cylinder":
+        return sim_utils.CylinderCfg(radius=min(d.size[0], d.size[1]) / 2, height=d.size[2], axis="Z", **kw)
+    if d.shape == "sphere":
+        return sim_utils.SphereCfg(radius=min(d.size) / 2, **kw)
+    return sim_utils.CuboidCfg(size=tuple(d.size), **kw)
 
 
 def backdrop_parts(spec: IsaacSceneSpec, height: float = 2.6, t: float = 0.02):

@@ -1021,7 +1021,11 @@ class IsaacSim:
             light = stage.GetPrimAtPath(f"/World/envs/env_{int(i)}/Light")
             if light.IsValid():
                 light.GetAttribute("inputs:intensity").Set(float(self._light[i, 0]))
-                light.GetAttribute("inputs:color").Set(Gf.Vec3f(*[float(x) for x in self._light[i, 1:]]))
+                col = self._light[i, 1:]
+                tint = getattr(self.spec, "light_tint", None)  # envs 2/3 (StyledIsaacSceneSpec) only
+                if tint is not None:
+                    col = np.clip(col * np.asarray(tint, float), 0.0, 1.0)
+                light.GetAttribute("inputs:color").Set(Gf.Vec3f(*[float(x) for x in col]))
         # stereo rig extrinsics (+ per-env jitter of the whole rig, rotated about its centre)
         eye, tgt = self.spec.head_pose()
         cam = self.spec.camera

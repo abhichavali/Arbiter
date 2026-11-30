@@ -53,6 +53,8 @@ def test_isaac_adapter_reads_config(name):
     spec = isaac_scene.spec_from_config(cfg)
     assert spec.scene == name and spec.table_z == cfg.table_z
     assert spec.scene_info() == cfg.scene_info()
+    if "bin_0" not in spec.names:  # envs 2/3 (pantry, kitchen) have no bin: tests/test_envs_new_scenes.py
+        return
     bin_ = spec.objects[[o.name for o in spec.objects].index("bin_0")]
     assert bin_.resolved_shape() == "open_box" and len(bin_.pos) == 3 and bin_.color == cfg.spec("bin_0").color
     assert spec.randomization.min_obj_separation == cfg.randomization.min_obj_separation

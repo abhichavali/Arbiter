@@ -55,9 +55,31 @@ def code_md5_v2(root: Path = REPO) -> str:
     return code_md5(root, PATTERNS_V2)
 
 
+# Environments 2 and 3 (branch envs): one pin PER ENVIRONMENT = the round-two file set + that environment's configs.
+ENV_CONFIG_DIRS = {"env2": "configs/env2/*.yaml", "env3": "configs/env3/*.yaml"}
+
+
+def code_md5_env(env: str, root: Path = REPO) -> str:
+    return code_md5(root, PATTERNS_V2 + (ENV_CONFIG_DIRS[env],))
+
+
 def provenance(root: Path = REPO) -> dict:
-    return {"git_head": git_head(root), "code_md5": code_md5(root), "code_md5_files": list(PATTERNS),
-            "code_md5_v2": code_md5_v2(root), "code_md5_v2_files": list(PATTERNS_V2)}
+    out = {"git_head": git_head(root), "code_md5": code_md5(root), "code_md5_files": list(PATTERNS),
+           "code_md5_v2": code_md5_v2(root), "code_md5_v2_files": list(PATTERNS_V2)}
+    for env in ENV_CONFIG_DIRS:
+        if any(root.glob(ENV_CONFIG_DIRS[env])):
+            out[f"code_md5_{env}"] = code_md5_env(env, root)
+    return out
+
+
+def require_env(env: str | None, expected: str | None, root: Path = REPO) -> None:
+    """Same as ``require_v2`` for an environment pin (``code_md5_env``)."""
+    if expected:
+        if env not in ENV_CONFIG_DIRS:
+            raise SystemExit(f"[provenance] REFUSING TO RUN: require_code_md5_env set but env id {env!r} unknown")
+        got = code_md5_env(env, root)
+        if got != expected:
+            raise SystemExit(f"[provenance] REFUSING TO RUN: code md5 {env} {got} != required {expected}")
 
 
 def require(expected: str | None, root: Path = REPO) -> None:

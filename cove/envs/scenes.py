@@ -267,3 +267,9 @@ SCENES: dict[str, SceneConfig] = {s.name: s for s in (COUNTER, KITCHEN_STATION)}
 
 def get_scene(name: str) -> SceneConfig:
     return SCENES[name]
+
+# Environments 2 and 3 (branch envs): ADDED scenes, registered here so get_scene / collect.scene select them by name.
+# Environment 1 (COUNTER) and every object above are untouched (regression: scripts/envs/env1_fingerprint.py).
+from cove.envs.scenes_extra import EXTRA_SCENES  # noqa: E402  (needs the classes above)
+
+SCENES.update(EXTRA_SCENES)
