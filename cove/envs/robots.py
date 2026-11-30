@@ -193,9 +193,13 @@ GALBOT = RobotSpec(
     tcp_offset=(0.0, 0.0, 0.0),
     tcp_quat=(0.70710678, 0.0, 0.70710678, 0.0),
     cmd_table=((0.09, 0.045), (0.0, 0.0)),
-    grip_squeeze=0.01,
+    grip_squeeze=0.02,
     max_opening=0.09,
     finger_depth=0.08,
+    # the asset's gripper gains (USD defaults) closed on a 6.5 cm cup but let it slip on lift (box 1); ~40 N per
+    # finger, within a parallel jaw's usual range
+    actuator_overrides={"left_gripper": {"stiffness": 2000.0, "damping": 100.0, "effort_limit_sim": 40.0}},
+    latch_vel=0.004,
     seed_joint_pos={},
     # torso placed so the left shoulder (0.695 m above the base, 0.107 m ahead, 0.206 m left) sits ~0.35 m above the
     # counter top, ~0.05 m behind the counter edge, over y = 0 (the Isaac Lab stack-task placement, 0.6 m behind and
