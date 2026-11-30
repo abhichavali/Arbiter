@@ -100,3 +100,17 @@ Cost: alone ~85 GPU-min per skill under the original budget; estimated ~45 with 
 alone 2764 env-steps/s, three in parallel 3230 combined (1.17x): skills are trained one or two at a time.
 Start banks (boss 2026-11-30): scripted privileged prefixes only where no passed RL predecessor exists; otherwise
 the bank is built from RL rollouts (plus the disturbed / interrupted mix); the bank source is recorded per skill.
+
+## Correction to the evaluation (boss decision 2026-11-30, after the seam check; uniform for every skill)
+The pilot's perturbed evaluation could leave short skills unperturbed (perturbations only at 1/150 per step) and
+counted a predicate that was true for one step. Corrected evaluation (`RobustConfig.eval_nominal_env3()` /
+`eval_perturbed_env3()`, `train.py` eval and `--rescore`):
+- every PERTURBED eval episode receives at least one perturbation while the skill is active: one is scheduled at a
+  random step in [3, min(timeout, 50 x duration_s[1])) on top of the 1/150 process (never during the settle window);
+  the eval reports perturbations per episode (mean, total, minimum);
+- a push that releases a held object is a perturbation the skill may legitimately fail; episodes that fail after a
+  perturbation hit while the skill's object was held are reported separately as `fail_released`;
+- success (nominal AND perturbed) counts only if the success predicate still holds after a 25-step idle settle window
+  (no motion, gripper opening held) - the same 25 idle steps the task scoring uses.
+Thresholds unchanged (pass: perturbed >= 0.60; robust: perturbed >= 0.80 and nominal >= 0.90). The pilot's original
+perturbed numbers and tiers (eval.json) are SUPERSEDED by the re-scored eval_v2.json and marked so in the ledger.

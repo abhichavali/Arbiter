@@ -54,6 +54,30 @@ EXAMPLE = {"skills": [{
     "notes": ""}]}
 
 
+TASKS_TEXT = ("The four kitchen tasks: put the cup in the sink (cup_0 -> sink_0), put the glass upright on the drying rack "
+              "(glass_0 -> rack_0), put the bottle on the wall-cabinet shelf 24 cm above the counter (bottle_0 -> "
+              "shelf_0), stack the small lunchbox on the large one (lunchbox_0 -> lunchbox_1). Disturbances during "
+              "tasks: the held object slips out, the object is pushed several cm, the object is tipped over, the "
+              "destination is moved 8 cm, the end effector is bumped. Distractors: apple, sponge, dish soap, stove, "
+              "cutting board.")
+LIST = [
+    ("approach", "approach / reach skills at several granularities: e.g. approach an object from above, hover over a "
+     "destination, re-approach an object after it was pushed, re-approach after the destination moved, align the "
+     "gripper yaw to an object"),
+    ("grasp", "grasp skills: grasp tall cylinders (bottle, glass), short cylinders (cup), boxes (lunchbox); regrasp "
+     "an object that slipped and fell, regrasp after a push; grasp a lying (tipped) object"),
+    ("transport", "transport skills for a HELD object: lift to a height, carry above a destination, carry high "
+     "enough for the cabinet shelf, carry while avoiding the faucet / cabinet sides, hold steady"),
+    ("place", "place skills for a HELD object: lower into the sink, set upright on the rack, set on the shelf, stack "
+     "on the other lunchbox, release and back away; fine-grained lower-until-contact and open-gripper steps"),
+    ("recovery", "recovery skills: retreat and hold, back off from an object, stand a tipped object upright, recover "
+     "after an end-effector bump (re-centre over the object), re-open a stuck gripper, push an object back into the "
+     "workspace, abort and lift clear"),
+    ("coarse", "coarse composite skills that do one whole task step (e.g. pick an object and put it into or onto a "
+     "destination) for the case where fine control is not needed"),
+]
+
+
 def load_key() -> None:
     p = Path.home() / ".config" / "cove" / "openrouter.env"
     for line in p.read_text().splitlines():
@@ -82,7 +106,9 @@ def job_spend(ledger_path: Path) -> float:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--requests", choices=["pilot"], default="pilot")
+    ap.add_argument("--requests", choices=["pilot", "list"], default="pilot")
+    ap.add_argument("--per_category", type=int, default=6)
+    ap.add_argument("--extra_existing", default=None, help="dir of spec JSONs to show as existing (pilot skills)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--max_retries", type=int, default=2)
     a = ap.parse_args(argv)
@@ -101,6 +127,9 @@ def main(argv=None) -> int:
     lib = load_library("cove.skills.round2_library:library_upright_trained", True)
     cards = lib.cards()
     author = EmberAuthor(ledger=ledger, level="mid", max_retries=a.max_retries)
+    import dataclasses as _dc
+
+    author.client.cfg = _dc.replace(author.client.cfg, max_tokens=16000)  # 6-skill replies hit the 8000 cap
     from cove.coevolve.author import AUTHOR_SCHEMA
 
     author.SYSTEM = (author.SYSTEM.replace("a Franka arm at a kitchen counter", ROBOT_TEXT) +
@@ -118,29 +147,48 @@ def main(argv=None) -> int:
     author._ask = _ask
     objs = [o.name for o in sc.objects]
     rows = []
+    if a.extra_existing:
+        from cove.skills.spec import SkillSpec
+
+        for f in sorted(Path(a.extra_existing).glob("*.json")):
+            cards.append(SkillSpec.load(f).to_card())
     existing = {c.name for c in cards}
-    for tag, req in PILOT:
+    reqs = PILOT if a.requests == "pilot" else LIST + [(t + "_2", r + " (second batch: different skills from the "
+                                                                           "ones already in the library)")
+                                                       for t, r in LIST]
+    nper = 1 if a.requests == "pilot" else a.per_category
+    for tag, req in reqs:
         spent = job_spend(lp)
         if spent >= JOB_CAP_USD:
             print(f"STOP: OpenRouter spend {spent:.3f} >= {JOB_CAP_USD}")
             break
-        report = {"summary": [f"AUTHOR EXACTLY ONE SKILL for this request: {req} Use the scene object names "
-                              "as object params. Start states may run existing library skills first ('after'). "
-                              "The skill will be trained by RL with robustness randomisation; keep the card "
-                              "concrete about the end state."]}
+        if a.requests == "pilot":
+            summ = (f"AUTHOR EXACTLY ONE SKILL for this request: {req} Use the scene object names as object params. "
+                    "Start states may run existing library skills first ('after'). The skill will be trained by RL "
+                    "with robustness randomisation; keep the card concrete about the end state.")
+        else:
+            summ = (f"{TASKS_TEXT} AUTHOR UP TO {nper} DISTINCT NEW SKILLS in this category: {req}. Parameterise over "
+                    "object / destination where it makes sense (object params name scene objects), do not duplicate "
+                    "the current library, make each card concrete about the end state (a separate verifier writes "
+                    "the success check from the card alone), keep durations 0.4-3 s for fine/mid skills and <= 15 s "
+                    "for coarse ones. Start states may run existing library skills first ('after').")
+        report = {"summary": [summ]}
         t0 = time.time()
-        specs = author.propose(report, cards, {}, 1, scene_objects=objs, scene=info, existing=existing)
+        specs = author.propose(report, cards, {}, nper, scene_objects=objs, scene=info, existing=existing)
         meta = dict(author.last)
         row = {"request": tag, "text": req, "usd": meta.get("usd", 0.0), "seconds": round(time.time() - t0, 1),
                "attempts": [{k: v for k, v in at.items() if k != "drafts"} | {"drafts": at.get("drafts")}
                             for at in meta.get("attempts", [])],
                "spec": None, "model": meta.get("model"), "author_identity": meta.get("identity")}
-        if specs:
-            p = specs[0].save(out / "specs" / f"{specs[0].name}.json")
-            row["spec"] = str(p)
-            existing.add(specs[0].name)
+        row["specs"] = []
+        for sp in specs:
+            p = sp.save(out / "specs" / f"{sp.name}.json")
+            row["specs"].append(str(p))
+            existing.add(sp.name)
+            cards.append(sp.to_card())
+        row["spec"] = row["specs"][0] if row["specs"] else None
         rows.append(row)
-        print(json.dumps({"request": tag, "spec": row["spec"], "usd": row["usd"],
+        print(json.dumps({"request": tag, "specs": [Path(x).stem for x in row["specs"]], "usd": row["usd"],
                           "attempts": len(row["attempts"])}), flush=True)
     with open(out / "author_ledger.jsonl", "a") as f:
         for r in rows:

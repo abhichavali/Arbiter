@@ -64,9 +64,22 @@ class RobustConfig:
     push_mag: tuple[float, float] = (0.35, 0.8)  # x 6 cm (IsaacSim push)
     bump_mag: tuple[float, float] = (0.35, 0.65)  # x 3 cm (IsaacSim ee_bump)
 
+    # EVAL-only corrections (boss 2026-11-30, docs/SKILL_RL_RECIPE_ENV3.md "correction"): every perturbed eval
+    # episode gets >= 1 perturbation while the skill is active, and success must survive a settle window
+    forced_perturb: bool = False  # one extra perturbation at a random step inside the skill's typical duration
+    settle_steps: int = 0  # success counts only if the predicate still holds after this many idle steps
+
     @classmethod
     def recipe_env3(cls) -> "RobustConfig":
         return cls(max_delay=2, perturb_prob=1.0 / 150.0)
+
+    @classmethod
+    def eval_nominal_env3(cls) -> "RobustConfig":
+        return cls(settle_steps=25)
+
+    @classmethod
+    def eval_perturbed_env3(cls) -> "RobustConfig":
+        return cls(max_delay=2, perturb_prob=1.0 / 150.0, forced_perturb=True, settle_steps=25)
 
 
 class SkillRLEnv:
@@ -106,6 +119,10 @@ class SkillRLEnv:
         self._abuf = torch.zeros(self.robust.max_delay + 1, B, ACTION_DIM, device=device)  # [0] = newest
         self._delay = np.zeros(B, np.int64)
         self.n_perturb = 0
+        self._np_ep = np.zeros(B, np.int64)  # perturbations this episode
+        self._held_hit = np.zeros(B, bool)  # a perturbation hit while the skill's object was held
+        self._forced_at = np.full(B, -1, np.int64)
+        self._settle = np.full(B, -1, np.int64)  # >= 0: settling (idle) steps left
         usable = [i for i, c in enumerate(bank.cases) if c.skill in spec.skills and
                   (len(bank.snaps[i]) > 0 or self._fresh_ok(c))]
         if not usable:
@@ -199,6 +216,14 @@ class SkillRLEnv:
         if hasattr(self, "_abuf"):
             self._abuf[:, tid] = 0.0
             self._delay[ids] = self.rng.integers(0, self.robust.max_delay + 1, size=len(ids))
+            self._np_ep[ids] = 0
+            self._held_hit[ids] = False
+            self._settle[ids] = -1
+            if self.robust.forced_perturb:
+                for e in ids:
+                    sp = self.skill_specs[self.spec.skills[self.skill_i[e]]] if hasattr(self, "skill_i") else None
+                    hi = int(min(self.T[e] - 1, max(6, (sp.duration_s[1] if sp else 2.0) * 50)))
+                    self._forced_at[e] = int(self.rng.integers(3, max(hi, 4)))
         self.episode_length_buf[tid] = 0
         self.prev_a[tid] = 0.0
         self.noise.reset(tid)
@@ -286,7 +311,15 @@ class SkillRLEnv:
             self._abuf[0] = a
             d = torch.as_tensor(self._delay, device=self.device)
             a_exec = self._abuf[d, torch.arange(self.num_envs, device=self.device)]
-        if self.robust.perturb_prob > 0:
+        settling = self._settle >= 0
+        if settling.any():  # settle window: idle (no motion, hold the current opening)
+            from cove.skills.runner import idle_actions
+
+            ia = torch.as_tensor(idle_actions(self._st if self._st is not None else self.sim.state()),
+                                 dtype=a_exec.dtype, device=self.device)
+            sm = torch.as_tensor(settling, device=self.device)
+            a_exec = torch.where(sm[:, None], ia, a_exec)
+        if self.robust.perturb_prob > 0 or self.robust.forced_perturb:
             self._perturb()
         if hasattr(self.sim, "step_torch"):
             self.sim.step_torch(a_exec)
@@ -311,8 +344,20 @@ class SkillRLEnv:
         self.phi = phi
         self.episode_length_buf += 1
         t_np = self.episode_length_buf.cpu().numpy()
-        timeout = (t_np >= self.T) & ~ok & ~failed
-        done = ok | timeout | failed
+        if self.robust.settle_steps > 0:  # eval: success must still hold after the settle window
+            start = ok & (self._settle < 0)
+            self._settle[start] = self.robust.settle_steps
+            cont = self._settle > 0
+            self._settle[cont] -= 1
+            fin = (self._settle == 0)
+            ok = fin & ok  # success only when the window ends with the predicate true
+            settling_now = self._settle > 0
+            failed = failed & ~settling_now & ~fin
+            timeout = (t_np >= self.T) & ~ok & ~failed & ~settling_now & ~fin
+            done = ok | timeout | failed | (fin & ~ok)
+        else:
+            timeout = (t_np >= self.T) & ~ok & ~failed
+            done = ok | timeout | failed
         self.timing["reward"] += time.perf_counter() - t2
         self.prev_a = a.clone()
         extras: dict[str, Any] = {"time_outs": torch.as_tensor(timeout, device=self.device),
@@ -325,6 +370,9 @@ class SkillRLEnv:
                 self.ep_stats[f"success/{sk}"].append(float(ok[e]))
                 self.ep_stats[f"length/{sk}"].append(float(t_np[e]))
                 self.ep_stats[f"failed/{sk}"].append(float(failed[e]))
+                if self.robust.perturb_prob > 0 or self.robust.forced_perturb:
+                    self.ep_stats[f"perturbations/{sk}"].append(float(self._np_ep[e]))
+                    self.ep_stats[f"fail_released/{sk}"].append(float((not ok[e]) and self._held_hit[e]))
             self.reset_envs(d_ids)
             st, stt = self._st, self._stt
         self._st, self._stt = st, stt
@@ -337,9 +385,15 @@ class SkillRLEnv:
         or bump the end effector (backend ``disturb``; the same events the evaluation disturbances use)."""
         from cove.core.types import Disturbance
 
-        hit = np.nonzero(self.rng.random(self.num_envs) < self.robust.perturb_prob)[0]
+        m = self.rng.random(self.num_envs) < self.robust.perturb_prob
+        if self.robust.forced_perturb:
+            m |= self.episode_length_buf.cpu().numpy() == self._forced_at
+        m &= self._settle < 0  # never during the settle window
+        hit = np.nonzero(m)[0]
         if not len(hit):
             return
+        st = self._st if self._st is not None else self.sim.state()
+        held = success([f"holding({self.names[int(self.obj[e])]})" for e in range(self.num_envs)], st, self.scene)
         kinds = self.rng.random(len(hit)) < 0.5
         for e, push in zip(hit, kinds):
             if push:
@@ -348,6 +402,8 @@ class SkillRLEnv:
             else:
                 d = Disturbance("ee_bump", None, float(self.rng.uniform(*self.robust.bump_mag)))
             self.sim.disturb(d, [int(e)])
+            self._np_ep[e] += 1
+            self._held_hit[e] |= bool(held[e])
         self.n_perturb += len(hit)
 
     def pop_stats(self) -> dict[str, float]:

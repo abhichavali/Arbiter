@@ -106,6 +106,8 @@ def parse(argv=None) -> argparse.Namespace:
     ap.add_argument("--scene", default="counter", help="cove.envs.scenes name (env 3: kitchen)")
     ap.add_argument("--teacher_library", default=None,
                     help="module:function SkillLibrary for start-state prefixes (default: the level's library)")
+    ap.add_argument("--rescore", action="store_true",
+                    help="no training: load <out>/policy.pt's student and re-run the evaluation into eval_v2.json")
     ap.add_argument("--early_stop", type=float, default=0.0,
                     help="stop the teacher when the 20-iteration rolling success reaches this (0 = off)")
     ap.add_argument("--robust", choices=["off", "recipe_env3"], default="off",
@@ -271,8 +273,13 @@ def main(argv=None) -> dict[str, Any]:
 
     obs = env.get_observations()
     status = "done"
+    if a.rescore:
+        ck0 = torch.load(out / "policy.pt", map_location=dev, weights_only=False)
+        student.load_state_dict(ck0["student"])
+        student.to(dev)
+        dag = True  # evaluation below only needs a student
     try:
-        if a.stage in ("teacher", "both"):
+        if a.stage in ("teacher", "both") and not a.rescore:
             while state["teacher_it"] < t_iters and not stop["flag"]:
                 if over_budget():
                     status = "stopped_budget"
@@ -292,7 +299,7 @@ def main(argv=None) -> dict[str, Any]:
                         print(f"[train] early stop: rolling-20 teacher success {np.mean(hist[-20:]):.3f} >= "
                               f"{a.early_stop} at iteration {state['teacher_it']}", flush=True)
                         break
-        if a.stage in ("student", "both") and not stop["flag"] and status == "done":
+        if a.stage in ("student", "both") and not stop["flag"] and status == "done" and not a.rescore:
             ac.obs_norm.frozen = True
             if dag is None:
                 dag = DAgger(ac, student, dcfg, dev)
@@ -310,11 +317,13 @@ def main(argv=None) -> dict[str, Any]:
     finally:
         if stop["flag"]:
             status = "preempted"
-        save("end" if status == "done" else status)
+        if not a.rescore:
+            save("end" if status == "done" else status)
         logf.close()
     ev: dict[str, Any] = {}
     if status == "done":
-        torch.save(payload(final=True), out / "policy.pt")
+        if not a.rescore:
+            torch.save(payload(final=True), out / "policy.pt")
         n_ev = a.eval_episodes if a.eval_episodes is not None else (8 if smoke else conf.get("eval_episodes", 512))
         if n_ev > 0 and dag is not None:
             t_ev = time.time()
@@ -322,12 +331,14 @@ def main(argv=None) -> dict[str, Any]:
             if ev_bank.nonempty().any():
                 ev_env = SkillRLEnv(sim, cards, ev_bank, spec, device=dev, history=H, seed=a.seed + 1,
                                     max_restores_per_step=a.max_restores_per_step,
-                                    specs={s: specs[s] for s in skills})
+                                    specs={s: specs[s] for s in skills},
+                                    robust=RobustConfig.eval_nominal_env3() if a.robust != "off" else None)
                 ev = evaluate_student(ev_env, student, n_ev)
-                if a.robust != "off":  # same held-out bank, perturbed condition (pushes, bumps, delay jitter)
+                if a.robust != "off":  # same held-out bank, perturbed condition (corrected eval, recipe doc)
                     ev_p = SkillRLEnv(sim, cards, ev_bank, spec, device=dev, history=H, seed=a.seed + 2,
                                       max_restores_per_step=a.max_restores_per_step,
-                                      specs={s: specs[s] for s in skills}, robust=robust)
+                                      specs={s: specs[s] for s in skills},
+                                      robust=RobustConfig.eval_perturbed_env3())
                     evp = evaluate_student(ev_p, student, n_ev)
                     ev = {"nominal": ev, "perturbed": evp, "tiers": {}}
                     for sk in skills:  # fixed bars (docs/SKILL_RL_RECIPE_ENV3.md)
@@ -337,7 +348,7 @@ def main(argv=None) -> dict[str, Any]:
                                            "robust": bool(per >= 0.80 and nom >= 0.90)}
             ev["seconds"] = time.time() - t_ev
             ledger.tick("eval", skills=list(skills), backend=a.backend, num_envs=N)
-            (out / "eval.json").write_text(json.dumps(ev, indent=1))
+            (out / ("eval_v2.json" if a.rescore else "eval.json")).write_text(json.dumps(ev, indent=1))
     summary = {"status": status, "out": str(out), "skills": list(skills), "num_envs": N, "progress": state,
                "bank_build_s": bank_s, "wall_s": time.time() - run_start,
                "bank_sizes": [len(s) for s in bank.snaps], "eval": ev}
@@ -358,6 +369,7 @@ def evaluate_student(env: SkillRLEnv, student: StudentPolicy, episodes: int, max
     h = None
     cap = max_steps or (episodes // max(env.num_envs, 1) + 2) * env.max_episode_length + env.max_episode_length
     succ: dict[str, list[float]] = {}
+    other: dict[str, list[float]] = {}
     for _ in range(int(cap)):
         if student.gru_on:
             mu, _, h = student(obs["student_frame"][None], h)
@@ -370,11 +382,22 @@ def evaluate_student(env: SkillRLEnv, student: StudentPolicy, episodes: int, max
         for k, v in env.ep_stats.items():
             if k.startswith("success/"):
                 succ.setdefault(k[8:], []).extend(v)
+            elif k.startswith(("perturbations/", "fail_released/")):
+                other.setdefault(k, []).extend(v)
         env.ep_stats.clear()
         if sum(len(v) for v in succ.values()) >= episodes:
             break
+    extra = {}
+    for key in ("perturbations", "fail_released"):
+        if any(k.startswith(key + "/") for k in other):
+            extra[key] = {k.split("/", 1)[1]: float(np.mean(v)) for k, v in other.items() if k.startswith(key + "/")}
+            extra[key + "_n"] = {k.split("/", 1)[1]: float(np.sum(v)) for k, v in other.items()
+                                 if k.startswith(key + "/")}
+    if "perturbations" in extra:
+        extra["min_perturbations_per_episode"] = {k.split("/", 1)[1]: float(np.min(v)) for k, v in other.items()
+                                                  if k.startswith("perturbations/")}
     return {"success": {k: float(np.mean(v)) for k, v in succ.items()},
-            "episodes": {k: len(v) for k, v in succ.items()},
+            "episodes": {k: len(v) for k, v in succ.items()}, **extra,
             "metric": "spec success predicate (privileged check), student on noisy perception, fresh start bank"}
 
 
