@@ -282,6 +282,9 @@ class ScriptStage:
     progress: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     recovery: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     checkpoints: list[str] = field(default_factory=list)
+    # abstraction experiment (mixed library): explicit scripted order [(skill, params, kind)]; when set it replaces
+    # progress + recovery (kept in this order, first n_free), fillers only if it is shorter than n_free
+    ordered: list[tuple[str, dict[str, Any], str]] = field(default_factory=list)
 
 
 class MockPlanner:
@@ -366,6 +369,18 @@ class MockPlanner:
         elif self.mode == "forced_5050":
             half = n // 2
             chosen = (prog + fill_p)[:half] + (rec + fill_r)[:half]
+        elif st.ordered:  # mixed-level rule: the explicit order, then fillers if short
+            chosen = []
+            for skill, params, kind in st.ordered:
+                chosen += self._scripted([(skill, params)], kind)  # type: ignore[arg-type]
+            used = {c.key() for c, _ in chosen}
+            for c in pool:
+                if len(chosen) >= n:
+                    break
+                if c.key() not in used and c.kinds and c.kinds[0] in ("progress", "recovery"):
+                    chosen.append((c, c.kinds[0]))
+                    used.add(c.key())
+            chosen = chosen[:n]
         else:  # free: scripted first, then candidates in shuffled order with their first listed role
             chosen = prog + rec
             for c in pool:

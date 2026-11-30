@@ -1,0 +1,240 @@
+# BASELINE SCORING = ROUND-ONE DEFINITION for greedy/oracle branch servers at this level (escalate_q / retreat_q unset); otherwise = data_fine.yaml
+library: cove.skills.abstraction_library:fine_library_r2
+privileged_skills: false
+level: fine
+collect:
+  scene: counter
+  tasks:
+  - put_mug_in_bin
+  - stack_blocks
+  - mug_on_plate
+  - block_to_shelf
+  num_envs: 64
+  episodes:
+    train: 144
+    val: 24
+    test: 24
+  seed_base:
+    train: 0
+    val: 1000000
+    test: 2000000
+  heldout_layout_episodes: 0
+  heldout_seed_base: 3000000
+  max_episode_steps: 700
+  n_frames: 2
+  render_hw:
+  - 256
+  - 256
+  record_every_ticks: 3
+  record_every_ticks_disturbed: 1
+  record_prob: 1.0
+  epsilon: 0.15
+  interrupt_prob: 0.03
+  disturb_prob: 0.85
+  disturb_kinds:
+  - slip
+  - push
+  - tip
+  - move_target
+  - ee_bump
+  design: crossed
+  crossed_none: true
+  disturb_tick_range:
+  - 4
+  - 40
+  disturbed_window_ticks: 10
+  planner_period_ticks: 12
+  target_options: 30
+  post_success_ticks: 4
+  episodes_per_shard: 64
+  store_trace: true
+  perception: true
+branch:
+  rollouts: 3
+  follow_up_horizon: 250
+  min_chunk_steps: 6
+  action_noise_std: 0.05
+  dynamics_noise: 0.05
+  perception_reseed: true
+  pool_objects: task
+  pool_distractors: 1
+  max_pool: 64
+  batch_across_states: true
+  keep_prob: 0.5
+  keep_prob_disturbed: 1.0
+  fidelity_horizon: 60
+  fidelity_tol: 0.005
+label:
+  w_success: 0.1
+  w_chunk: 0.45
+  w_horizon: 0.45
+  gamma: 0.5
+  t_ref: 200.0
+  regress_eps: 0.01
+  noop_success_credit: 0.0
+  noop_steps: 6
+  on_track_margin: 0.1
+  on_track_abs: 0.1
+  on_track_temp: 0.05
+  no_option_thresh: 0.06
+  no_option_temp: 0.02
+  no_option_exclude:
+  - retreat_and_hold
+  - escalate_replan
+  - back_off
+  - release
+  good_thresh: 0.5
+  safe_default_q: 0.2
+  examples_per_state: 2
+  goal_pos_extra_examples: 3
+  no_option_example_prob: 0.3
+  subset_min: 4
+  subset_max: 16
+  scripted_include_prob: 0.8
+  goal_reached_soft: 1.0
+upright_policy: orientable
+plans:
+  put_mug_in_bin:
+    steps:
+    - - open_gripper
+      - {}
+    - - align_over
+      - obj: mug_0
+    - - descend_to
+      - obj: mug_0
+    - - close_gripper
+      - obj: mug_0
+    - - raise_to
+      - height: 0.18
+    - - move_toward
+      - dest: bin_0
+        step: 0.1
+    - - lower_into
+      - obj: mug_0
+        dest: bin_0
+    - - let_go
+      - obj: mug_0
+        dest: bin_0
+    recovery:
+    - - open_gripper
+      - {}
+    - - align_over
+      - obj: mug_0
+    - - descend_to
+      - obj: mug_0
+    - - close_gripper
+      - obj: mug_0
+    - - raise_to
+      - height: 0.18
+    - - retreat_and_hold
+      - {}
+    - - escalate_replan
+      - {}
+  stack_blocks:
+    steps:
+    - - open_gripper
+      - {}
+    - - align_over
+      - obj: block_0
+    - - descend_to
+      - obj: block_0
+    - - close_gripper
+      - obj: block_0
+    - - raise_to
+      - height: 0.18
+    - - move_toward
+      - dest: block_1
+        step: 0.1
+    - - lower_onto
+      - obj: block_0
+        base: block_1
+    - - let_go
+      - obj: block_0
+        dest: block_1
+    recovery:
+    - - open_gripper
+      - {}
+    - - align_over
+      - obj: block_0
+    - - descend_to
+      - obj: block_0
+    - - close_gripper
+      - obj: block_0
+    - - raise_to
+      - height: 0.18
+    - - retreat_and_hold
+      - {}
+    - - escalate_replan
+      - {}
+  mug_on_plate:
+    steps:
+    - - open_gripper
+      - {}
+    - - align_over
+      - obj: mug_0
+    - - descend_to
+      - obj: mug_0
+    - - close_gripper
+      - obj: mug_0
+    - - raise_to
+      - height: 0.18
+    - - move_toward
+      - dest: plate_0
+        step: 0.1
+    - - lower_into
+      - obj: mug_0
+        dest: plate_0
+    - - let_go
+      - obj: mug_0
+        dest: plate_0
+    recovery:
+    - - open_gripper
+      - {}
+    - - align_over
+      - obj: mug_0
+    - - descend_to
+      - obj: mug_0
+    - - close_gripper
+      - obj: mug_0
+    - - raise_to
+      - height: 0.18
+    - - retreat_and_hold
+      - {}
+    - - escalate_replan
+      - {}
+  block_to_shelf:
+    steps:
+    - - open_gripper
+      - {}
+    - - align_over
+      - obj: block_1
+    - - descend_to
+      - obj: block_1
+    - - close_gripper
+      - obj: block_1
+    - - raise_to
+      - height: 0.18
+    - - move_toward
+      - dest: shelf_zone_0
+        step: 0.1
+    - - lower_into
+      - obj: block_1
+        dest: shelf_zone_0
+    - - let_go
+      - obj: block_1
+        dest: shelf_zone_0
+    recovery:
+    - - open_gripper
+      - {}
+    - - align_over
+      - obj: block_1
+    - - descend_to
+      - obj: block_1
+    - - close_gripper
+      - obj: block_1
+    - - raise_to
+      - height: 0.18
+    - - retreat_and_hold
+      - {}
+    - - escalate_replan
+      - {}

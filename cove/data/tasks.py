@@ -137,6 +137,12 @@ def make_planner(library: SkillLibrary, ctx: TaskContext, goal: str, subgoals: S
     rec = [s for s in ctx.recovery if s[0] in names and ctx.allows(*s)]
     script = [ScriptStage(sg, progress=list(prog), recovery=list(rec), checkpoints=[cp])
               for sg, cp in zip(subgoals, ctx.checkpoints)]
+    if getattr(library, "mixed_levels", None) is not None:  # abstraction experiment: mixed-level option order
+        from cove.skills.abstraction_library import mixed_stage_order
+
+        for s, st in enumerate(script):
+            st.ordered = [(sk, p, k) for sk, p, k, _ in mixed_stage_order(ctx.task.name, s, len(script), ctx.allows)
+                          if sk in names]
     holder = [0]
     planner = MockPlanner(cards, script, target_options=target_options, seed=seed,
                           stage_fn=lambda req: holder[0], allow=ctx.allows)

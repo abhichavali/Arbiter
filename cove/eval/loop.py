@@ -145,6 +145,7 @@ def mock_planner_factory(lib: SkillLibrary, ctx: TaskContext, goal: str, subgoal
     rec = [s for s in ctx.recovery if s[0] in names and (allow is None or allow(*s))]
     script = [ScriptStage(sg, progress=list(prog), recovery=list(rec), checkpoints=[cp])
               for sg, cp in zip(subgoals, ctx.checkpoints)]
+    _mixed_order(lib, ctx, script)
     p = MockPlanner(lib.cards(), script, mode=mode, target_options=target_options, seed=seed, allow=allow)
     p.reset(goal, vocab)
     return p
@@ -270,6 +271,7 @@ class _Env:
     lop_starts: list = field(default_factory=list)  # (skill, observed stage) per start, lack-of-progress trigger
     lop_mask: dict = field(default_factory=dict)  # skill -> tick index until which it is masked
     lop_fired: dict = field(default_factory=dict)  # skill -> number of mask firings
+    levels: dict = field(default_factory=dict)  # abstraction experiment: skill -> level of a mixed library
     tipped: dict = field(default_factory=dict)  # PRIVILEGED, trace-only (round 2): tipped(obj) of the task's orientable objects
     chunk_start: int | None = None
     chunk_steps: list[int] = field(default_factory=list)  # durations of finished / interrupted chunks
@@ -367,6 +369,7 @@ def run_batch(sim: SimBackend, library: SkillLibrary, episodes: Sequence[EvalEpi
         ph = PlannerHandle(planner, cfg, ft.goal, library.cards(), guard)
         envs.append(_Env(ep, ctx, ft.goal, subgoals, ph, method.make_arbiter(e, ep), Switcher(cfg.switch),
                          deque(maxlen=cfg.n_frames), list(ep.disturbances)))
+        envs[-1].levels = dict(getattr(library, "mixed_levels", None) or {})
     if idle0:
         envs[0].ended, envs[0].end_step = True, 0
     timing = {"arbiter_ms": [], "planner_s": [], "control_step_ms": [], "sim_step_ms": [], "render_ms": []}
@@ -468,6 +471,19 @@ def run_batch(sim: SimBackend, library: SkillLibrary, episodes: Sequence[EvalEpi
     return out
 
 
+def _mixed_order(lib: SkillLibrary, ctx: TaskContext, script: list) -> None:
+    """Abstraction experiment: a mixed-level library gets the per-stage interleaved order
+    (cove.skills.abstraction_library.mixed_stage_order); other libraries are untouched."""
+    if getattr(lib, "mixed_levels", None) is None:
+        return
+    from cove.skills.abstraction_library import mixed_stage_order
+
+    names = {c.name for c in lib.cards()}
+    for s, st in enumerate(script):
+        st.ordered = [(sk, p, k) for sk, p, k, _ in mixed_stage_order(ctx.task.name, s, len(script), ctx.allows)
+                      if sk in names]
+
+
 def _observed_stage(env: "_Env"):
     """The planner's observed stage (Sonnet stage judge / MockPlanner own-head stage): non-privileged."""
     try:
@@ -548,6 +564,7 @@ def _on_new_option_set(env: _Env, t: int) -> None:
     env.option_sets.append({"version": env.planner.version, "step": t, "subgoal": os_.subgoal,
                             "checkpoints": list(os_.checkpoints),
                             "options": [[o.id, o.skill, o.kind, o.params] for o in os_.options],
+                            **({"levels": [env.levels.get(o.skill, "?") for o in os_.options]} if env.levels else {}),
                             "planner": {k: os_.planner_meta.get(k) for k in ("planner", "mode", "stage", "reason",
                                                                             "latency_s", "usd", "valid")}})
     # re-map the running option onto its id in the new set (ids are positional)
@@ -693,6 +710,12 @@ def _tick(sim, envs: list[_Env], active: list[int], t: int, tick: int, st, metho
             rec["why"] = d.reason
         if lop_event is not None:
             rec["lop"] = lop_event
+        if env.levels:  # mixed library: options offered per level at this decision
+            cnt: dict[str, int] = {}
+            for o in x.options:
+                lv = env.levels.get(o.skill, "?")
+                cnt[lv] = cnt.get(lv, 0) + 1
+            rec["lv"] = cnt
         if cfg.record_q:
             rec["q"] = [round(float(v), 3) for v in np.asarray(out.q)]
         if out.no_option >= cfg.switch.no_option_threshold:
