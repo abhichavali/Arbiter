@@ -38,6 +38,8 @@ class RobotSpec:
     pad_bodies: tuple[str, ...] = ("", "")  # empty: opening = sum of the drive joints (prismatic fingers, Franka-like);
     # 3 bodies (thumb, finger, finger): width_c - (y_thumb - mean(y_finger)) ... see isaac.IsaacSim._width_now
     pad_sign: float = 1.0  # +1: width = width_c - (y_0 - y_1); -1: width = (y_0 - y_1) - width_c
+    # optional piecewise-linear calibration (separation m -> Franka-equivalent opening m), replaces width_c/scale
+    sep_table: tuple[tuple[float, float], ...] = ()
     width_c: float = 0.0
     # command map: (opening m, drive joint value) pairs, opening decreasing; linear interpolation between them
     cmd_table: tuple[tuple[float, float], ...] = ()
@@ -150,10 +152,13 @@ JACO2 = RobotSpec(
     tcp_quat=(0.70710678, 0.0, 0.0, -0.70710678),
     pad_bodies=("j2n7s300_link_finger_tip_1", "j2n7s300_link_finger_tip_2", "j2n7s300_link_finger_tip_3"),
     pad_sign=-1.0,
-    width_c=0.05,  # a 5 cm carton read 6.6 cm with width_c 0.02
-    cmd_table=((0.10, 0.2), (0.06, 0.7), (0.0, 1.4)),
+    # tip separation along the closing axis, measured: 0.1204 fully open (finger joints 0.2), 0.1025 on a 5 cm carton,
+    # <= 0.045 closed on nothing -> Franka-equivalent opening 0.08 / 0.046 / 0 (reads just under the object's width
+    # when holding it, as the Franka's does)
+    sep_table=((0.045, 0.0), (0.1025, 0.046), (0.1204, 0.08)),
+    cmd_table=((0.08, 0.2), (0.0, 1.4)),  # Franka-equivalent opening -> finger (and tip) joint value
     grip_squeeze=0.02,
-    max_opening=0.10,
+    max_opening=0.08,
     finger_depth=0.05,
     seed_joint_pos={"j2n7s300_joint_1": 0.0, "j2n7s300_joint_2": 3.6, "j2n7s300_joint_3": 0.0,
                     "j2n7s300_joint_4": 1.2, "j2n7s300_joint_5": 0.0, "j2n7s300_joint_6": 2.2,

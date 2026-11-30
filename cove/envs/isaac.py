@@ -410,6 +410,15 @@ class IsaacSim:
         p0 = d.body_pos_w[:, self._pad_idx[0]]
         p1 = d.body_pos_w[:, self._pad_idx[1:]].mean(1)  # 3-finger hands: mean of the opposing fingers
         sep = ((p0 - p1) * yax).sum(-1)
+        if self.rspec.sep_table:  # piecewise-linear calibration straight to the Franka-equivalent opening
+            xs = [a for a, _ in self.rspec.sep_table]
+            ys = [b for _, b in self.rspec.sep_table]
+            s_ = sep.clamp(xs[0], xs[-1])
+            w = self._torch.full_like(s_, ys[0])
+            for k in range(len(xs) - 1):
+                m = (s_ >= xs[k]) & (s_ <= xs[k + 1])
+                w = self._torch.where(m, ys[k] + (s_ - xs[k]) * (ys[k + 1] - ys[k]) / (xs[k + 1] - xs[k]), w)
+            return w.clamp(0.0, GRIPPER_MAX_WIDTH)
         w = (self.rspec.width_c - sep) if self.rspec.pad_sign > 0 else (sep - self.rspec.width_c)
         return (w * self.rspec.width_scale).clamp(0.0, GRIPPER_MAX_WIDTH)
 
