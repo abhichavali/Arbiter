@@ -17,6 +17,16 @@ every skill and re-run for every skill already trained.
 - I write all training code: this recipe, env wrappers, reward-term implementations, randomisation, evaluation.
 
 ## Robot and action interface
+Robot-setup facts (fixed before authoring; measured on box 1, 2026-11-30):
+- base pinned at (-0.15, -0.20, -0.345) m relative to the counter-top origin: left shoulder ~0.35 m above the
+  counter, ~0.05 m behind its edge, over y = 0;
+- IK over the 4 torso ("waist") joints + 7 left-arm joints with a null-space posture term (batched DLS, own code;
+  Pink IK was not used: it needs a URDF the Galbot asset does not ship and solves per env on the CPU);
+- left gripper drive overridden to stiffness 2000, damping 100, effort 40 N per finger, latched squeeze 2 cm
+  (the asset gains closed on a 6.5 cm cup but let it slip on lift: grasp-and-hold 0/16 -> 16/16);
+- reach (gripper down, 1 cm / 5 deg): 29/36 cells at counter +3 cm, 36/36 at +15 cm over x 0.15-0.65,
+  y -0.30..0.45; grasp-and-hold (2 s shake): cup 16/16, glass 16/16, bottle 15/16, lunchbox_0 16/16, lunchbox_1 16/16.
+
 - Robot: Galbot One Charlie, base pinned (no locomotion, no balance control), left arm + parallel jaw
   (`cove/envs/robots.py: GALBOT`). IK over the 4 torso ("waist") joints + 7 left-arm joints with a null-space posture
   term (option A). The right arm, head and wheels stay at the asset's defaults.
@@ -60,7 +70,9 @@ bump (1-2 cm, `ee_bump` at magnitude 0.35-0.65), chosen 50/50.
   action delay) and 256 episodes perturbed (the training perturbation process + delay jitter), student policy,
   deterministic actions, noisy perception in both.
 - Success = the **Sonnet-written predicate** at the end of the chunk (never the reward).
-- **Pass: perturbed success >= 0.60.** Nominal success is reported alongside. A skill that fails is reported as
+- **Pass: perturbed success >= 0.60.** Nominal success is reported alongside.
+- **Second fixed tier "robust": perturbed >= 0.80 AND nominal >= 0.90**, recorded on each skill card and in the
+  ledger (boss, 2026-11-30). Neither threshold changes after the pilot. A skill that fails is reported as
   failed with both rates, not dropped or hand-fixed.
 - Each skill card records: measured precondition region (fraction of held-out start states where the precondition
   holds, and the start-case mix), nominal and perturbed success rates, mean duration.
