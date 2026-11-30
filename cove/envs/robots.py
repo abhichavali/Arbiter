@@ -49,6 +49,7 @@ class RobotSpec:
     # Franka's: the palm hits a tall object's top before the TCP reaches its centre). None = no limit (Franka).
     finger_depth: float | None = None
     actuator_overrides: dict = field(default_factory=dict)  # actuator group -> {field: value} (ImplicitActuatorCfg)
+    nullspace_gain: float = 0.0  # >0: null-space pull of the IK toward the home posture (redundant arms)
     latch_vel: float = 0.02  # m/s: the grip latch counts the fingers as blocked below this opening rate (Franka: 0.02)
 
     @property
@@ -123,6 +124,7 @@ OPENARM = RobotSpec(
     finger_depth=0.05,
     seed_joint_pos={},  # the asset's default (j1 1.57, j3 -1.57, j4 1.57; Isaac Lab's lift-task start pose)
     base_pos=(0.0, 0.0, 0.12),
+    nullspace_gain=0.05,
     actuator_overrides={},
 )
 

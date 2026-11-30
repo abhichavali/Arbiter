@@ -353,6 +353,8 @@ class IsaacSim:
         if err > 0.01 or rerr > 0.05:
             print(f"[IsaacSim] WARNING ee_home calibration residual {err:.3f} m / {rerr:.3f} rad")
         self._q_home = self.robot.data.joint_pos[0].clone()
+        if self.rspec is not None:
+            self._q_rest = self._q_home[self._arm_ids_t][None].repeat(self.num_envs, 1)
         _, _, hq = self._ee_pose_b()
         self._J_home = self._jacobian_b(hq)[0, :3].clone()
 
@@ -542,6 +544,8 @@ class IsaacSim:
             jac = self._jacobian_b(hand_quat)
             q = self.robot.data.joint_pos[:, self._arm_ids_t]
             q_des = self._ik.compute(tcp_pos, tcp_quat, jac, q)
+            if self.rspec is not None and self.rspec.nullspace_gain > 0:  # non-Franka 7-DoF arms only
+                q_des = q_des + self._nullspace(jac, q)
             self.robot.set_joint_position_target(q_des, joint_ids=self._arm_ids)
             if self.cfg.velocity_feedforward:
                 self.robot.set_joint_velocity_target(self._dls(jac, self._twist_cmd), joint_ids=self._arm_ids)
@@ -551,6 +555,19 @@ class IsaacSim:
             self.scene.update(self.cfg.physics_dt)
         self._tick_disturbances()
         self._step += 1
+
+    def _nullspace(self, jac, q):
+        """Null-space pull toward the rest posture (RobotSpec.nullspace_gain; non-Franka robots): keeps a 7-DoF arm
+        away from its joint limits, where the DLS IK otherwise stalls (OpenArm, box 2)."""
+        torch = self._torch
+        lam2 = self.cfg.ik_lambda ** 2
+        jjt = torch.bmm(jac, jac.transpose(1, 2)) + lam2 * torch.eye(6, device=jac.device)[None]
+        jp = torch.bmm(jac.transpose(1, 2), torch.linalg.inv(jjt))  # (B, n, 6)
+        n = jac.shape[-1]
+        N = torch.eye(n, device=jac.device)[None] - torch.bmm(jp, jac)
+        rest = self._q_rest if getattr(self, "_q_rest", None) is not None else self._default_q[:, self._arm_ids_t]
+        dq = self.rspec.nullspace_gain * (rest - q)
+        return torch.bmm(N, dq.unsqueeze(-1)).squeeze(-1)
 
     def _dls(self, jac, v):
         """Damped least squares J^T (J J^T + l^2 I)^-1 v, (B,6,7) x (B,6) -> (B,7)."""
