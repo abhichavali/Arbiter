@@ -6,8 +6,8 @@ lerobot-train for ACT: ``ACTPolicy`` + ``make_pre_post_processors(cfg, dataset_s
 ``get_optim_params`` + its AdamW preset (lr 1e-5, backbone lr 1e-5, wd 1e-4), grad-clip 10, no scheduler, no image
 augmentation, action chunk = a[t : t + chunk] with ``action_is_pad`` past the episode end (LeRobot's
 delta_timestamps padding). Data differences: images are the stored JPEG q95 frames (the same pixels the policy sees
-at run time with jpeg_quality 95) instead of AV1 re-encodes; stats are computed over all training frames (images:
-per-channel mean/std over a 2% frame sample). Saved with save_pretrained, so cove.vla.server loads it unchanged.
+at run time with jpeg_quality 95) instead of AV1 re-encodes; state/action stats over all training frames, image
+stats per channel over 2000 random frames x 4096 random pixels. Saved with save_pretrained, so cove.vla.server loads it unchanged.
 
     python -m cove.vla.train_fast --demos DIR[,DIR] --out RUN --chunk 50 --steps 60000 --batch 32
 """
@@ -88,13 +88,14 @@ def stats(eps, rng: np.random.Generator):
                 "max": torch.tensor(x.max(0))}
 
     out = {"observation.state": st(S), "action": st(A), "observation.environment_state": st(oh)}
-    for c in F.CAMERAS:
+    for c in F.CAMERAS:  # per-channel stats over 2000 random frames, 4096 random pixels each
         px = []
-        for e in eps:
-            n = len(e[f"{c}_off"]) - 1
-            for t in rng.choice(n, max(1, n // 50), replace=False):
-                px.append(F.jpeg_decode(F.unpack(e[f"{c}_jpeg"], e[f"{c}_off"], t)).reshape(-1, 3) / 255.0)
-        px = np.concatenate(px).astype(np.float32)
+        for _ in range(2000):
+            e = eps[int(rng.integers(len(eps)))]
+            t = int(rng.integers(len(e[f"{c}_off"]) - 1))
+            im = F.jpeg_decode(F.unpack(e[f"{c}_jpeg"], e[f"{c}_off"], t)).reshape(-1, 3)
+            px.append(im[rng.integers(len(im), size=4096)].astype(np.float32) / 255.0)
+        px = np.concatenate(px)
         out[f"observation.images.{c}"] = {k: torch.tensor(getattr(px, k)(0).reshape(3, 1, 1)) for k in
                                           ("mean", "std", "min", "max")}
     return out
