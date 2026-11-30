@@ -43,9 +43,12 @@ def main(argv=None) -> int:
     out = {"scene": a.scene, "robot": getattr(sc, "robot", "franka"), "n": a.n, "objects": {}}
     for k, obj in enumerate(objs):
         sim.reset([a.seed + 100 * k + e for e in range(B)])
-        r1 = run_skill(sim, lib.make("reach_above"), ids, {"obj": obj})
-        r2 = run_skill(sim, lib.make("grasp"), ids, {"obj": obj})
-        r3 = run_skill(sim, lib.make("lift"), ids, {"obj": obj, "height": 0.10})
+        # stop_on_done=False: every env keeps executing its own skill (and gripper command) to the step limit, so an
+        # env that finishes early is never handed the runner's idle action (which only re-commands the current
+        # opening); success = done_when at the end of the chunk
+        r1 = run_skill(sim, lib.make("reach_above"), ids, {"obj": obj}, stop_on_done=False)
+        r2 = run_skill(sim, lib.make("grasp"), ids, {"obj": obj}, stop_on_done=False)
+        r3 = run_skill(sim, lib.make("lift"), ids, {"obj": obj, "height": 0.10}, stop_on_done=False)
         st = sim.state()
         hold0 = check_batch(f"holding({obj}) & lifted({obj},0.05)", st, info)[1:]
         for t in range(100):
@@ -55,7 +58,7 @@ def main(argv=None) -> int:
             act[:, 0] = 1.5 * np.cos(ph) * 2 * np.pi / 50 * 1.0  # d/dt of 1.5 cm sin, in 1 cm/step units
             act[:, 1] = 1.5 * np.cos(ph) * 2 * np.pi / 50
             act[:, 2] = 1.0 * np.cos(2 * ph) * 4 * np.pi / 50
-            act[:, 6] = np.clip(2.0 * st.gripper_width / 0.08 - 1.0, -1, 1)  # keep the current opening (latched)
+            act[:, 6] = -1.0  # the lift skill's own last command (closed)
             sim.step(act)
         st = sim.state()
         held = check_batch(f"holding({obj}) & lifted({obj},0.05)", st, info)[1:]
