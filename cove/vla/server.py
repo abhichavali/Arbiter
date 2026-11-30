@@ -95,7 +95,8 @@ def serve(policy: Any, port: int, host: str = "127.0.0.1") -> None:
                         if op == "act":
                             t0 = time.perf_counter()
                             ch, _ = policy.act(arg)
-                            res = (np.asarray(ch, np.float32), (time.perf_counter() - t0) * 1e3)
+                            # plain lists: the Isaac python has numpy 1.x, venv_vla numpy 2.x (pickles differ)
+                            res = (np.asarray(ch, np.float32).tolist(), (time.perf_counter() - t0) * 1e3)
                         elif op == "info":
                             res = policy.info()
                         else:
