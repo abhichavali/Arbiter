@@ -26,6 +26,10 @@ class RobotSpec:
     asset: str  # "module:ATTR" of an isaaclab ArticulationCfg
     arm_joints: str  # regex (preserve_order) of the arm joints the IK drives
     drive_joints: str  # regex of the gripper joint(s) we command (others are passive / mimic)
+    # per commanded joint (find_joints order): target = sign * drive value. Robotiq: all six linkage joints get
+    # consistent targets (as Isaac Lab's gear-assembly task does); driving only finger_joint let the linkage fight
+    # the drive and pushed the wrist (box 2)
+    drive_signs: tuple[float, ...] = (1.0,)
     hand_body: str  # body the TCP is rigidly attached to
     tcp_offset: tuple[float, float, float]  # TCP in the hand-body frame (m)
     tcp_quat: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)  # hand -> Franka-convention TCP frame (wxyz)
@@ -63,7 +67,9 @@ UR10E_2F85 = RobotSpec(
     name="ur10e_2f85",
     asset="isaaclab_assets.robots.universal_robots:UR10e_ROBOTIQ_2F_85_CFG",
     arm_joints="shoulder_pan_joint|shoulder_lift_joint|elbow_joint|wrist_1_joint|wrist_2_joint|wrist_3_joint",
-    drive_joints="finger_joint",
+    drive_joints="finger_joint|right_outer_knuckle_joint|left_inner_finger_joint|right_inner_finger_joint|"
+                 "left_inner_finger_knuckle_joint|right_inner_finger_knuckle_joint",
+    drive_signs=(1.0, 1.0, -1.0, 1.0, -1.0, -1.0),
     hand_body="base_link_0",
     tcp_offset=(0.0, 0.0, 0.136),
     pad_bodies=("left_inner_finger", "right_inner_finger"),
@@ -78,8 +84,10 @@ UR10E_2F85 = RobotSpec(
     # that slow closing for contact; a Robotiq 2F-85 closes at up to 150 mm/s and grips with 20-235 N
     # arm: high-PD like the Franka's FRANKA_PANDA_HIGH_PD_CFG (gravity is disabled in this asset): with the asset gains
     # (wrist 216 Nm/rad) closing the gripper turned wrist_2 by 0.2 rad and dragged the TCP 30 cm (box 2)
-    actuator_overrides={"gripper_drive": {"stiffness": 60.0, "damping": 2.0, "velocity_limit_sim": 3.0,
+    actuator_overrides={"gripper_drive": {"stiffness": 40.0, "damping": 1.0, "velocity_limit_sim": 3.0,
                                           "effort_limit_sim": 10.0},
+                        "gripper_finger": {"stiffness": 10.0, "damping": 0.05, "velocity_limit_sim": 10.0,
+                                           "effort_limit_sim": 10.0},
                         "shoulder": {"stiffness": 8000.0, "damping": 400.0},
                         "elbow": {"stiffness": 6000.0, "damping": 300.0},
                         "wrist": {"stiffness": 4000.0, "damping": 200.0}},

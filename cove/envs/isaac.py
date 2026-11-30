@@ -272,6 +272,8 @@ class IsaacSim:
             self._tcp_rot = torch.tensor(rs.tcp_quat, device=dev, dtype=torch.float32).repeat(B, 1)
             self._pad_idx = [self.robot.find_bodies(n)[0][0] for n in rs.pad_bodies]
             self._w_prev = torch.full((B,), GRIPPER_MAX_WIDTH, device=dev)
+            assert len(rs.drive_signs) == len(self._fin_ids), (rs.drive_signs, fin_ids)
+            self._drive_signs = torch.tensor(rs.drive_signs, device=dev, dtype=torch.float32)[None]
         self._ik = DifferentialIKController(
             DifferentialIKControllerCfg(command_type="pose", use_relative_mode=True, ik_method="dls",
                                         ik_params={"lambda_val": self.cfg.ik_lambda}),
@@ -464,7 +466,8 @@ class IsaacSim:
         else:
             from cove.envs.robots import width_to_cmd
 
-            q[:, self._fin_ids] = float(width_to_cmd(self.rspec, GRIPPER_MAX_WIDTH / self.rspec.width_scale))
+            q[:, self._fin_ids] = float(width_to_cmd(self.rspec, GRIPPER_MAX_WIDTH / self.rspec.width_scale)) * \
+                self._drive_signs
             self._w_prev[tids] = GRIPPER_MAX_WIDTH
         root = self.robot.data.default_root_state[tids].clone()
         root[:, :3] += self._origins[tids]
@@ -526,7 +529,7 @@ class IsaacSim:
         else:
             from cove.envs.robots import width_to_cmd
 
-            fin = width_to_cmd(self.rspec, grip / self.rspec.width_scale)[:, None].repeat(1, len(self._fin_ids))
+            fin = width_to_cmd(self.rspec, grip / self.rspec.width_scale)[:, None] * self._drive_signs
         if self._kin_left.any():
             self._animate_kinematic()
 
