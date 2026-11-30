@@ -15,7 +15,7 @@ echo "md5 $($COVE_PY -c 'from cove.eval.provenance import code_md5, code_md5_v2;
 md5sum $CK/model.safetensors | tee -a $O/md5.txt
 KS=""; [ -n "$KINDS" ] && KS="--set disturbance_kinds=$KINDS"
 $COVE_PY -m cove.eval.run --exp disturbance_recovery --backend isaac --config configs/round2/eval_upright_trained.yaml \
-  --set eval_split=val --set num_envs=13 --set render_hw=[512,512] --set episodes.test=$N --set episode_offset=$OFF $KS \
+  --set eval_split=val --set num_envs=${NUM_ENVS:-13} --set render_hw=[512,512] --set episodes.test=$N --set episode_offset=$OFF $KS \
   --set "methods.vla={kind: vla_chunk, remote: '127.0.0.1:$PORT', $EXTRA}" \
   --set experiments.disturbance_recovery.methods=[vla] --set experiments.disturbance_recovery.reference=vla \
   --set require_code_md5_v2=2184933c5c7740f5afbfef564b69dc40 \
