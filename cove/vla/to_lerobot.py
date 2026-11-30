@@ -69,6 +69,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--shard", default="0/1", help="i/k: convert every k-th episode starting at i (parallel shards)")
     ap.add_argument("--merge", default=None, help="comma list of shard roots -> one dataset at --root")
     ap.add_argument("--max-per-cell", type=int, default=0, help="data-size variant: first N episodes per cell")
+    ap.add_argument("--trim", action="store_true", help="drop the demonstrator's pauses (cove.vla.train_fast.trim_mask)")
     a = ap.parse_args(argv)
     if a.merge:
         from lerobot.datasets.aggregate import aggregate_datasets
@@ -114,7 +115,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         T, steps = len(d["action"]), d["img_step"]
         assert len(steps) == T and (steps == np.arange(T)).all(), f"{p}: needs an image every step"
         oh = onehot(m["task"])
-        for t in range(T):
+        keep = range(T)
+        if a.trim:
+            from .train_fast import trim_mask
+
+            keep = np.nonzero(trim_mask(d["action"].astype(np.float32)))[0]
+        for t in keep:
             ds.add_frame({"observation.images.head_left": d["head_left"][t],
                           "observation.images.head_right": d["head_right"][t],
                           "observation.state": d["state"][t].astype(np.float32),
@@ -122,7 +128,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                           "action": d["action"][t].astype(np.float32), "task": m["instruction"]})
         ds.save_episode(parallel_encoding=False)
         index.append({"episode_index": k, "episode_id": m["episode_id"], "seed": m["seed"], "task": m["task"],
-                      "kind": m["kind"], "frames": T, "instruction": m["instruction"]})
+                      "kind": m["kind"], "frames": len(keep), "instruction": m["instruction"]})
         if k % 20 == 0:
             print(f"[to_lerobot] {k + 1}/{len(eps)} episodes, {time.perf_counter() - t0:.0f}s", flush=True)
     if hasattr(ds, "finalize"):
