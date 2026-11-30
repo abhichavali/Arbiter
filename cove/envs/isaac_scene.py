@@ -735,7 +735,11 @@ def _robot_cfg(rspec: Any, tz: float):
     robot = getattr(importlib.import_module(mod), attr).replace(prim_path="{ENV_REGEX_NS}/Robot")
     bx, by, bz = rspec.base_pos
     robot.init_state.pos = (bx, by, tz + bz)
-    robot.init_state.joint_pos = {**robot.init_state.joint_pos, **rspec.seed_joint_pos}
+    jp = dict(robot.init_state.joint_pos)
+    if ".*" in jp and rspec.seed_joint_pos:  # a catch-all key would double-match the seeded joints (GR1T2)
+        rest = jp.pop(".*")
+        jp["(?!(" + "|".join(rspec.seed_joint_pos) + ")$).*"] = rest
+    robot.init_state.joint_pos = {**jp, **rspec.seed_joint_pos}
     ap = robot.spawn.articulation_props
     if rspec.fix_root and ap is not None:
         robot.spawn.articulation_props = ap.replace(fix_root_link=True)
