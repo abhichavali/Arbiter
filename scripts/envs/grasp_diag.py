@@ -10,7 +10,7 @@ import sys
 import numpy as np
 
 
-def _shots(sim, st, j, out, tag):
+def _shots(sim, st, j, out, tag, at_ee=False):
     from pathlib import Path
 
     from PIL import Image
@@ -18,9 +18,9 @@ def _shots(sim, st, j, out, tag):
     from cove.envs.isaac_scene import look_at_quat_world
 
     B = sim.num_envs
-    tgt = st.obj_pos[1, j]
+    tgt = st.ee_pos[1] if at_ee else st.obj_pos[1, j]
     ims = []
-    for off in ((0.0, -0.35, 0.05), (0.35, 0.0, 0.05)):
+    for off in ((0.0, -0.30, 0.0), (0.30, 0.0, 0.0)):
         eye = tgt + np.asarray(off)
         q = look_at_quat_world(eye, tgt)
         sim.set_camera_local_poses("left", np.tile(eye, (B, 1)), np.tile(q, (B, 1)), np.arange(B))
@@ -83,7 +83,7 @@ def main(argv=None) -> int:
                 ok = check_batch(done, st, info)
                 ph = sk.phase(ids)
                 if a.shots:
-                    _shots(sim, st, j, a.shots, f"{name}_t{t:03d}")
+                    _shots(sim, st, j, a.shots, f"{name}_t{t:03d}", at_ee=a.hold_close)
                 for r, e in enumerate(ids):
                     lat = bool(sim._latch[e]) if hasattr(sim, "_latch") else None
                     print(f"{name} t{t:3d} e{e} ph{ph[r]:3d} ee {np.round(st.ee_pos[e] - [0, 0, sc.table_z], 3)} "
