@@ -4,6 +4,7 @@
 # VLA_SPEC_EXTRA e.g. "infer_every: 10, exec: latest" (cove.vla.loop.VLAParams fields).
 set -uo pipefail
 source /workspace/cove_env.sh >/dev/null
+exec 9>/workspace/logs/vla/eval.lock; flock 9   # one VLA eval at a time (GPU memory)
 NAME=$1; CK=$2; PORT=$3; EXTRA=${4:-"infer_every: 10"}; SARGS=${5:-}; N=${6:-60}; OFF=${7:-0}; KINDS=${8:-}
 export PYTHONUNBUFFERED=1 PYTHONPATH=/workspace/cove_vla COVE_DATA_CONFIG=configs/round2/data_upright_trained.yaml
 cd /workspace/cove_vla
