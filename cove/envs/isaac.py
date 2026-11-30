@@ -281,6 +281,8 @@ class IsaacSim:
         self._origins_np = self._origins.cpu().numpy()
         self._default_q = self.robot.data.default_joint_pos.clone()
         base = torch.tensor([0.0, 0.0, self.spec.table_z], device=dev)
+        if rs is not None:  # IK targets live in the robot-root frame: the root may be offset (RobotSpec.base_pos)
+            base = base + torch.tensor(rs.base_pos, device=dev)
         self._ws_lo = torch.tensor(self.spec.workspace_lo, device=dev) - base - self.cfg.workspace_slack
         self._ws_hi = torch.tensor(self.spec.workspace_hi, device=dev) - base + self.cfg.workspace_slack
         self._ws_lo[2] = max(float(self._ws_lo[2]), 0.005)  # never command the TCP into the counter top
@@ -515,7 +517,7 @@ class IsaacSim:
                 wv = (w - self._w_prev) / self.control_dt
                 self._w_prev = w.clone()
             squeeze = self.cfg.grip_squeeze if self.rspec is None else self.rspec.grip_squeeze
-            blocked = (grip < w - 0.004) & (wv.abs() < 0.02) & (w > 0.003)
+            blocked = (grip < w - 0.004) & (wv.abs() < (0.02 if self.rspec is None else self.rspec.latch_vel)) & (w > 0.003)
             self._latch |= blocked
             self._latch &= ~(grip > w + self.cfg.grip_release_margin) & (w > 0.002)
             grip = torch.where(self._latch, (torch.minimum(grip, w) - squeeze).clamp_min(0.0), grip)

@@ -45,6 +45,7 @@ class RobotSpec:
     # Franka's: the palm hits a tall object's top before the TCP reaches its centre). None = no limit (Franka).
     finger_depth: float | None = None
     actuator_overrides: dict = field(default_factory=dict)  # actuator group -> {field: value} (ImplicitActuatorCfg)
+    latch_vel: float = 0.02  # m/s: the grip latch counts the fingers as blocked below this opening rate (Franka: 0.02)
 
     @property
     def width_scale(self) -> float:
@@ -75,8 +76,14 @@ UR10E_2F85 = RobotSpec(
     finger_depth=0.035,
     # the asset's drive (stiffness 11.25, velocity limit 1 rad/s) closed 8 mm in 0.4 s on box 2 and the latch took
     # that slow closing for contact; a Robotiq 2F-85 closes at up to 150 mm/s and grips with 20-235 N
+    # arm: high-PD like the Franka's FRANKA_PANDA_HIGH_PD_CFG (gravity is disabled in this asset): with the asset gains
+    # (wrist 216 Nm/rad) closing the gripper turned wrist_2 by 0.2 rad and dragged the TCP 30 cm (box 2)
     actuator_overrides={"gripper_drive": {"stiffness": 60.0, "damping": 2.0, "velocity_limit_sim": 3.0,
-                                          "effort_limit_sim": 10.0}},
+                                          "effort_limit_sim": 10.0},
+                        "shoulder": {"stiffness": 8000.0, "damping": 400.0},
+                        "elbow": {"stiffness": 6000.0, "damping": 300.0},
+                        "wrist": {"stiffness": 4000.0, "damping": 200.0}},
+    latch_vel=0.004,
     seed_joint_pos={"shoulder_pan_joint": 0.0, "shoulder_lift_joint": -1.9, "elbow_joint": 1.9,
                     "wrist_1_joint": -1.5708, "wrist_2_joint": -1.5708, "wrist_3_joint": 0.0},
     base_pos=(-0.10, 0.0, 0.0),
