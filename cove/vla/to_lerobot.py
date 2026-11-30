@@ -65,6 +65,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--split", default="train", choices=("train", "heldout"))
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--threads", type=int, default=16)
+    ap.add_argument("--encoder-threads", type=int, default=4, help="SVT-AV1 lp (box pids limit)")
     ap.add_argument("--shard", default="0/1", help="i/k: convert every k-th episode starting at i (parallel shards)")
     ap.add_argument("--merge", default=None, help="comma list of shard roots -> one dataset at --root")
     ap.add_argument("--max-per-cell", type=int, default=0, help="data-size variant: first N episodes per cell")
@@ -103,7 +104,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         eps = eps[: a.limit]
     print(f"[to_lerobot] {len(eps)} successful {a.split} episodes", flush=True)
     ds = LeRobotDataset.create(a.repo_id, fps=50, features=lerobot_features(), root=a.root, robot_type="franka",
-                               use_videos=True, image_writer_threads=a.threads)
+                               use_videos=True, image_writer_threads=a.threads,
+                               encoder_threads=a.encoder_threads)
     t0 = time.perf_counter()
     index = []
     for k, p in enumerate(eps):
@@ -118,7 +120,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                           "observation.state": d["state"][t].astype(np.float32),
                           "observation.environment_state": oh,
                           "action": d["action"][t].astype(np.float32), "task": m["instruction"]})
-        ds.save_episode()
+        ds.save_episode(parallel_encoding=False)
         index.append({"episode_index": k, "episode_id": m["episode_id"], "seed": m["seed"], "task": m["task"],
                       "kind": m["kind"], "frames": T, "instruction": m["instruction"]})
         if k % 20 == 0:
