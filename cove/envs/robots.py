@@ -192,7 +192,10 @@ GALBOT = RobotSpec(
     max_opening=0.09,
     finger_depth=0.08,
     seed_joint_pos={},
-    base_pos=(-0.60, 0.0, -0.80),
+    # torso placed so the left shoulder (0.695 m above the base, 0.107 m ahead, 0.206 m left) sits ~0.35 m above the
+    # counter top, ~0.05 m behind the counter edge, over y = 0 (the Isaac Lab stack-task placement, 0.6 m behind and
+    # 0.8 m below the table top, left the arm stuck 0.2-1.0 m from every counter target on box 1)
+    base_pos=(-0.15, -0.20, -0.345),
     nullspace_gain=0.05,
 )
 
