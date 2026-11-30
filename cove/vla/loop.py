@@ -71,6 +71,7 @@ class _VEnv:
     n_infer: int = 0
     lat_ms: list[float] = field(default_factory=list)
     delays: list[int] = field(default_factory=list)
+    track: list = field(default_factory=list)  # every 10 steps: [t, ee xyz (cm), gripper width (mm), level] (diagnostic)
 
 
 def _action(env: _VEnv, t: int, p: VLAParams) -> np.ndarray | None:
@@ -176,6 +177,10 @@ def run_batch_vla(sim, library, episodes: Sequence[EvalEpisode], method: MethodR
             u = _action(envs[e], t, p)
             if u is not None:
                 a[e] = u
+            if t % 10 == 0:
+                envs[e].track.append([t, *np.round(np.asarray(st.ee_pos[e]) * 100, 1).tolist(),
+                                      round(float(st.gripper_width[e]) * 1000, 1), round(envs[e].level, 2),
+                                      *np.round(a[e], 2).tolist()])
         a = np.clip(a, -1.0, 1.0)
         ns = len(timed.step_s)
         timed.step(a)
@@ -224,5 +229,5 @@ def _vresult(env: _VEnv, method: MethodRuntime, cfg: LoopConfig, p: VLAParams, t
     trace = {"episode_id": sp.episode_id, "method": method.name, "goal": env.goal, "loop_cfg": to_jsonable(asdict(cfg)),
              "vla_params": to_jsonable(asdict(p)), "disturbances": env.disturb,
              "timing": {k: _summ(v) for k, v in timing.items()}, "batch_wall_s": wall, "batch_size": n_batch,
-             "spec": to_jsonable(asdict(sp)), "ticks": [], "option_sets": []}
+             "spec": to_jsonable(asdict(sp)), "ticks": [], "option_sets": [], "track": env.track}
     return EpisodeResult(outcome, trace)
