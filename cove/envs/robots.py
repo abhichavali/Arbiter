@@ -184,7 +184,9 @@ JACO2 = RobotSpec(
 GALBOT = RobotSpec(
     name="galbot",
     asset="isaaclab_assets.robots.galbot:GALBOT_ONE_CHARLIE_CFG",
-    arm_joints="left_arm_joint[1-7]",
+    # option (A), boss 2026-11-30: IK over the torso ("waist": the 4 leg/torso joints lift and pitch the upper body)
+    # + the left arm, with the null-space posture task; arm-only IK reached 0-8 of 49 counter cells on box 1
+    arm_joints="leg_joint[1-4]|left_arm_joint[1-7]",
     drive_joints="left_gripper_left_joint|left_gripper_right_joint",
     drive_signs=(1.0, 1.0),
     hand_body="left_gripper_tcp_link",
