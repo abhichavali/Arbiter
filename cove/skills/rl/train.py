@@ -106,6 +106,9 @@ def parse(argv=None) -> argparse.Namespace:
     ap.add_argument("--scene", default="counter", help="cove.envs.scenes name (env 3: kitchen)")
     ap.add_argument("--teacher_library", default=None,
                     help="module:function SkillLibrary for start-state prefixes (default: the level's library)")
+    ap.add_argument("--rl_prefix", default="",
+                    help="comma list scripted=rl_skill:policy.pt: start-bank prefixes run the PASSED RL student "
+                         "instead of the scripted skill (boss rule 3); recorded in <out>/bank_source.json")
     ap.add_argument("--rescore", action="store_true",
                     help="no training: load <out>/policy.pt's student and re-run the evaluation into eval_v2.json")
     ap.add_argument("--early_stop", type=float, default=0.0,
@@ -182,6 +185,24 @@ def main(argv=None) -> dict[str, Any]:
                (s not in case_table and s not in {x.name for x in file_specs})]
     if missing:
         raise SystemExit(f"no RL start cases for {missing} at level {a.level}")
+    if a.rl_prefix:  # replace scripted predecessors by passed RL students wherever one exists
+        import dataclasses as _dc
+
+        from cove.skills.rl.skill import RLSkill
+
+        mapping = {}
+        for item in a.rl_prefix.split(","):
+            src, rest = item.split("=", 1)
+            rl_name, ck = rest.split(":", 1)
+            mapping[src.strip()] = rl_name.strip()
+            rs = RLSkill(ck, rl_name.strip(), device=dev)
+            teacher_lib.admit(rs.card, (lambda c=ck, n=rl_name.strip(): RLSkill(c, n, device=dev)))
+        for s_ in skills:
+            ini = specs[s_].init_sampler
+            cases = [_dc.replace(c, after=[(mapping.get(n, n), p) for n, p in c.after]) for c in ini.cases]
+            specs[s_] = _dc.replace(specs[s_], init_sampler=_dc.replace(ini, cases=cases))
+        src_rec = {s_: [[n for n, _ in c.after] for c in specs[s_].init_sampler.cases] for s_ in skills}
+        (out / "bank_source.json").write_text(json.dumps({"mapping": mapping, "case_prefixes": src_rec}, indent=1))
     cards.update({s: specs[s].to_card() for s in skills})
     bank_path = Path(a.bank_path) if a.bank_path else out / "start_bank.pkl"
     t0 = time.time()

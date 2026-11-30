@@ -92,12 +92,17 @@ def build_bank(sim: SimBackend, teacher: SkillLibrary, cases: Sequence[StartCase
             ids = list(range(B))
             sim.reset(list(range(seed, seed + B)), env_ids=ids)
             seed += B
+            per = None
             for k, (name, p) in enumerate(case.prefix):
                 sk = teacher.make(name)
                 T = sk.card.max_steps
                 if k == len(case.prefix) - 1 and rng.random() < truncate_prob:
                     T = int(rng.integers(5, max(T // 2, 6)))
-                run_skill(sim, sk, ids, p, max_steps=T)
+                if not getattr(sk, "privileged", True) and per is None:  # RL student prefix: noisy perception
+                    from cove.envs.perception import PerceptionModel
+
+                    per = PerceptionModel(B, len(scene.objects), seeds=list(range(seed - B, seed)))
+                run_skill(sim, sk, ids, p, max_steps=T, perception=None if getattr(sk, "privileged", True) else per)
             dist = [case.disturb] if case.disturb else []
             if rng.random() < disturb_prob:
                 dist.append(RANDOM_DISTURBANCES[rng.integers(len(RANDOM_DISTURBANCES))])
