@@ -24,6 +24,7 @@ def main() -> int:
     ap.add_argument("--latency-unresolved", action="store_true", help="mark latency UNRESOLVED (short run)")
     ap.add_argument("--calibration", default=str(B / "runs/eval/m5/calibration.json"))
     ap.add_argument("--val-metrics", default=str(B / "runs/arbiter_meta/lora_r16_v4b_proprio/val_metrics.json"))
+    ap.add_argument("--kill-r2", default=str(REPO / "runs/eval/test_r2_merged/disturbance_recovery__test_r2_r2b_vs_greedy.json"))
     ap.add_argument("--out", default=str(REPO / "docs/gates_manual.json"))
     a = ap.parse_args()
     rows = []
@@ -66,6 +67,16 @@ def main() -> int:
                  "threshold": "< 0.1 per question",
                  "what": "v4b on merged_v3 val (917), after per-question temperatures fit on the same rows (in-sample)",
                  "source": rel(f), "decisions": "#74"})
+    # round-two kill test (derived merged file of the 10 final block results)
+    f = Path(a.kill_r2)
+    if f.exists():
+        p = json.loads(f.read_text())["paired"]["cove_arbiter - greedy_foresight"]["success"]
+        ok = p["mean"] >= 0.10 and p["ci95"][0] > 0
+        rows.append({"gate": "kill_test_round2", "status": "pass" if ok else "fail",
+                     "value": {"mean": round(p["mean"], 3), "ci95": [round(x, 3) for x in p["ci95"]], "n": p["n"]},
+                     "threshold": "diff >= 0.1 and CI excludes 0 (pre-declared C1)",
+                     "what": "round two, r2b vs greedy, crossed 4x5, seeds 2000400..2000599 (2,000-resample CI; primary 20,000-resample CI [+0.140, +0.300] from final_analysis_r2.py)",
+                     "source": rel(f), "decisions": "#100-#106"})
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps({"written_by": "scripts/remote/gate_sources.py", "rows": rows}, indent=1))
     for r in rows:

@@ -58,6 +58,22 @@
    "what": "v4b on merged_v3 val (917), after per-question temperatures fit on the same rows (in-sample)",
    "source": "remote_backup/runs/arbiter_meta/lora_r16_v4b_proprio/val_metrics.json",
    "decisions": "#74"
+  },
+  {
+   "gate": "kill_test_round2",
+   "status": "pass",
+   "value": {
+    "mean": 0.22,
+    "ci95": [
+     0.145,
+     0.305
+    ],
+    "n": 200
+   },
+   "threshold": "diff >= 0.1 and CI excludes 0 (pre-declared C1)",
+   "what": "round two, r2b vs greedy, crossed 4x5, seeds 2000400..2000599 (2,000-resample CI; primary 20,000-resample CI [+0.140, +0.300] from final_analysis_r2.py)",
+   "source": "runs/eval/test_r2_merged/disturbance_recovery__test_r2_r2b_vs_greedy.json",
+   "decisions": "#100-#106"
   }
  ]
 }

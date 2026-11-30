@@ -146,6 +146,12 @@ def apply_manual(rows: list[dict], manual: Sequence[dict] | None) -> list[dict]:
                      f"MANUAL: {m.get('what', '')} [source {m.get('source', '?')}; DECISIONS {m.get('decisions', '-')}]",
                      m.get("source", ""))
         out.append(r)
+    seen = {r["gate"] for r in rows}
+    for m in manual or []:  # extra manual rows (e.g. a second round's kill test) go after the standard gates
+        if m["gate"] not in seen:
+            out.append(_row(m["gate"], m["status"], m.get("value"), m.get("threshold"),
+                            f"MANUAL: {m.get('what', '')} [source {m.get('source', '?')}; DECISIONS {m.get('decisions', '-')}]",
+                            m.get("source", "")))
     return out
 
 
