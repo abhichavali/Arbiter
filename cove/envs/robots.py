@@ -35,7 +35,9 @@ class RobotSpec:
     tcp_quat: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)  # hand -> Franka-convention TCP frame (wxyz)
     # gripper opening: measured from two pad-carrying bodies along the TCP y axis:
     #   width = width_c - (y_left - y_right)   (y in the TCP frame, metres)
-    pad_bodies: tuple[str, str] = ("", "")  # empty: opening = sum of the drive joints (prismatic fingers, Franka-like)
+    pad_bodies: tuple[str, ...] = ("", "")  # empty: opening = sum of the drive joints (prismatic fingers, Franka-like);
+    # 3 bodies (thumb, finger, finger): width_c - (y_thumb - mean(y_finger)) ... see isaac.IsaacSim._width_now
+    pad_sign: float = 1.0  # +1: width = width_c - (y_0 - y_1); -1: width = (y_0 - y_1) - width_c
     width_c: float = 0.0
     # command map: (opening m, drive joint value) pairs, opening decreasing; linear interpolation between them
     cmd_table: tuple[tuple[float, float], ...] = ()
@@ -128,7 +130,43 @@ OPENARM = RobotSpec(
     actuator_overrides={},
 )
 
-ROBOTS: dict[str, RobotSpec] = {r.name: r for r in (UR10E_2F85, OPENARM)}
+# OpenArm DEAD END (boss 2026-11-30): reach_map with the gripper pointing down, 1 cm / 5 deg tolerance: base at counter
+# height ~6/63 cells at yaw 0; mounted +0.35 m nothing at counter level; +0.12 m with null-space posture: only
+# x 0.10-0.30, y -0.10..0.30 at yaw 90 and 0 cells at yaw 0; home (0.44, 0, +0.30) missed by 2.6 cm / 30 deg.
+
+# Kinova Jaco2 N7S300 (7-DoF, ~0.9 m reach, underactuated 3-finger hand: finger_1 opposes fingers 2 and 3).
+# Measured on box 2: in j2n7s300_end_effector the fingertips lie near z = 0 and close along the frame's x axis
+# (tip_1 at +x, tips 2/3 at -x, y +-0.025); so the Franka-convention TCP frame is the end-effector frame turned
+# -90 deg about z (TCP y = hand x). Opening = gap between tip_1 and the mean of tips 2/3 along that axis minus the
+# pads (width_c), calibrated on grasped objects of known width.
+JACO2 = RobotSpec(
+    name="jaco2",
+    asset="isaaclab_assets.robots.kinova:KINOVA_JACO2_N7S300_CFG",
+    arm_joints="j2n7s300_joint_[1-7]",
+    drive_joints="j2n7s300_joint_finger_[1-3]|j2n7s300_joint_finger_tip_[1-3]",
+    drive_signs=(1.0, 1.0, 1.0, 1.0, 1.0, 1.0),
+    hand_body="j2n7s300_end_effector",
+    tcp_offset=(0.0, 0.0, -0.03),
+    tcp_quat=(0.70710678, 0.0, 0.0, -0.70710678),
+    pad_bodies=("j2n7s300_link_finger_tip_1", "j2n7s300_link_finger_tip_2", "j2n7s300_link_finger_tip_3"),
+    pad_sign=-1.0,
+    width_c=0.02,
+    cmd_table=((0.10, 0.2), (0.06, 0.7), (0.0, 1.4)),
+    grip_squeeze=0.02,
+    max_opening=0.10,
+    finger_depth=0.05,
+    seed_joint_pos={"j2n7s300_joint_1": 0.0, "j2n7s300_joint_2": 3.6, "j2n7s300_joint_3": 0.0,
+                    "j2n7s300_joint_4": 1.2, "j2n7s300_joint_5": 0.0, "j2n7s300_joint_6": 2.2,
+                    "j2n7s300_joint_7": 0.0},
+    base_pos=(-0.05, 0.0, 0.0),
+    disable_gravity=True,
+    nullspace_gain=0.05,
+    actuator_overrides={"arm": {"stiffness": 400.0, "damping": 80.0},
+                        "gripper": {"stiffness": 40.0, "damping": 1.0, "effort_limit_sim": 10.0}},
+    latch_vel=0.004,
+)
+
+ROBOTS: dict[str, RobotSpec] = {r.name: r for r in (UR10E_2F85, OPENARM, JACO2)}
 
 
 def get_robot(name: str | None) -> RobotSpec | None:

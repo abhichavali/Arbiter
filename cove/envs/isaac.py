@@ -406,8 +406,11 @@ class IsaacSim:
         d = self.robot.data
         q = quat_mul(d.body_quat_w[:, self._hand_idx], self._tcp_rot)
         yax = quat_apply(q, self._torch.tensor([0.0, 1.0, 0.0], device=self.device).repeat(self.num_envs, 1))
-        sep = ((d.body_pos_w[:, self._pad_idx[0]] - d.body_pos_w[:, self._pad_idx[1]]) * yax).sum(-1)
-        return ((self.rspec.width_c - sep) * self.rspec.width_scale).clamp(0.0, GRIPPER_MAX_WIDTH)
+        p0 = d.body_pos_w[:, self._pad_idx[0]]
+        p1 = d.body_pos_w[:, self._pad_idx[1:]].mean(1)  # 3-finger hands: mean of the opposing fingers
+        sep = ((p0 - p1) * yax).sum(-1)
+        w = (self.rspec.width_c - sep) if self.rspec.pad_sign > 0 else (sep - self.rspec.width_c)
+        return (w * self.rspec.width_scale).clamp(0.0, GRIPPER_MAX_WIDTH)
 
     def _jacobian_b(self, hand_quat_b):
         """Arm jacobian of the TCP in the root frame, (B, 6, 7)."""
