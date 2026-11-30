@@ -77,10 +77,10 @@ def main(argv=None) -> int:
         stage = omni.usd.get_context().get_stage()
         root = stage.GetPrimAtPath("/World/envs/env_0/Robot")
         for b in a.usd_bboxes:
-            for prim in Usd.PrimRange(root):
+            for prim in Usd.PrimRange(root, Usd.TraverseInstanceProxies()):
                 if prim.GetName() == b:
                     cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default", "proxy", "render", "guide"])
-                    for ch in Usd.PrimRange(prim):
+                    for ch in Usd.PrimRange(prim, Usd.TraverseInstanceProxies()):
                         if ch.IsA(UsdGeom.Gprim):
                             m = UsdGeom.Xformable(ch).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
                             pm = UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
