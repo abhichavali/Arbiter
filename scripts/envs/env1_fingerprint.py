@@ -64,7 +64,9 @@ def static_part(out: dict, arrays: dict) -> None:
             dc = load_config(p)
             cfgs[p] = h(dc)
             for t in dc.collect.tasks:
-                cfgs[f"{p}:{t}"] = h(task_context(dc, t))
+                ctx = task_context(dc, t)  # canonical form: frozenset repr order depends on PYTHONHASHSEED
+                cfgs[f"{p}:{t}"] = h((repr(ctx.task), repr(ctx.plan), repr(ctx.recovery), ctx.upright_policy,
+                                      sorted(ctx.orientable_objects)))
         out["data_configs"] = cfgs
     except Exception as e:  # noqa: BLE001
         out["data_configs_error"] = repr(e)
@@ -136,7 +138,10 @@ def compare(a: str, b: str) -> int:
                 print(f"MISSING {k}")
                 continue
             d = np.abs(na[k].astype(np.float64) - nb[k].astype(np.float64))
-            print(f"  {k:28s} shape {na[k].shape} max|diff| {d.max() if d.size else 0:.3g}")
+            extra = ""
+            if na[k].dtype == np.uint8 and d.size:
+                extra = f" mean|diff| {d.mean():.4f} frac>10 {(d.max(-1) > 10).mean():.5f}"
+            print(f"  {k:28s} shape {na[k].shape} max|diff| {d.max() if d.size else 0:.3g}{extra}")
     print("IDENTICAL" if bad == 0 else f"{bad} DIFFERENCES")
     return 0 if bad == 0 else 1
 

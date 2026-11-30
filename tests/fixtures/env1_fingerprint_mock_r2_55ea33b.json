@@ -2,20 +2,20 @@
  "backend": "mock",
  "data_configs": {
   "configs/round2/data.yaml": "e11ed5a783176ed99e4c36a089c286f931482947",
-  "configs/round2/data.yaml:block_to_shelf": "9eb68d3bee75150458221e08e93476be729e1f07",
-  "configs/round2/data.yaml:mug_on_plate": "b5ead960a7d3ce81f4a71b7e6d3fc4b04dcb2527",
-  "configs/round2/data.yaml:put_mug_in_bin": "f2d670e340c81d97d185afca2afc6b297b0f6f87",
-  "configs/round2/data.yaml:stack_blocks": "6eee87f59e6889c161550dceed85741440a4a044",
+  "configs/round2/data.yaml:block_to_shelf": "91b9a2c29222527e46003c7e7174f927cf28fb45",
+  "configs/round2/data.yaml:mug_on_plate": "c839a9b63e3f953cb5d5cabe29269c7b752ae720",
+  "configs/round2/data.yaml:put_mug_in_bin": "14d230d7eb42a1c490f20db44f759e5563084091",
+  "configs/round2/data.yaml:stack_blocks": "d5d9dd1ceb2216e071c9cacd2317fa85dacee5ff",
   "configs/round2/data_baseline_scoring.yaml": "8c082d8798d66065c60e070473a414e6b1094142",
-  "configs/round2/data_baseline_scoring.yaml:block_to_shelf": "9eb68d3bee75150458221e08e93476be729e1f07",
-  "configs/round2/data_baseline_scoring.yaml:mug_on_plate": "b5ead960a7d3ce81f4a71b7e6d3fc4b04dcb2527",
-  "configs/round2/data_baseline_scoring.yaml:put_mug_in_bin": "f2d670e340c81d97d185afca2afc6b297b0f6f87",
-  "configs/round2/data_baseline_scoring.yaml:stack_blocks": "6eee87f59e6889c161550dceed85741440a4a044",
+  "configs/round2/data_baseline_scoring.yaml:block_to_shelf": "91b9a2c29222527e46003c7e7174f927cf28fb45",
+  "configs/round2/data_baseline_scoring.yaml:mug_on_plate": "c839a9b63e3f953cb5d5cabe29269c7b752ae720",
+  "configs/round2/data_baseline_scoring.yaml:put_mug_in_bin": "14d230d7eb42a1c490f20db44f759e5563084091",
+  "configs/round2/data_baseline_scoring.yaml:stack_blocks": "d5d9dd1ceb2216e071c9cacd2317fa85dacee5ff",
   "configs/round2/data_upright_trained.yaml": "93f8fec1c5252e3c3f012945c1e85beaa73277bb",
-  "configs/round2/data_upright_trained.yaml:block_to_shelf": "9eb68d3bee75150458221e08e93476be729e1f07",
-  "configs/round2/data_upright_trained.yaml:mug_on_plate": "b5ead960a7d3ce81f4a71b7e6d3fc4b04dcb2527",
-  "configs/round2/data_upright_trained.yaml:put_mug_in_bin": "f2d670e340c81d97d185afca2afc6b297b0f6f87",
-  "configs/round2/data_upright_trained.yaml:stack_blocks": "6eee87f59e6889c161550dceed85741440a4a044"
+  "configs/round2/data_upright_trained.yaml:block_to_shelf": "91b9a2c29222527e46003c7e7174f927cf28fb45",
+  "configs/round2/data_upright_trained.yaml:mug_on_plate": "c839a9b63e3f953cb5d5cabe29269c7b752ae720",
+  "configs/round2/data_upright_trained.yaml:put_mug_in_bin": "14d230d7eb42a1c490f20db44f759e5563084091",
+  "configs/round2/data_upright_trained.yaml:stack_blocks": "d5d9dd1ceb2216e071c9cacd2317fa85dacee5ff"
  },
  "descriptions": "599276bc2295eb6b89c2b57b67e8153bc9422d0a",
  "episodes": {
@@ -27,7 +27,7 @@
  "made_from": {
   "code_md5_v2": "2184933c5c7740f5afbfef564b69dc40",
   "git_head": "55ea33b0f51f7ac068627919a47f86ea5a6b9d0e",
-  "note": "round2 55ea33b tree before any envs-branch change"
+  "note": "round2 55ea33b tree (git worktree), before any envs-branch change"
  },
  "scene_config_repr": "03872253bb4476bcefeaae3f55b295d30987a8a2",
  "seeds": [
