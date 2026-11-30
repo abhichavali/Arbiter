@@ -18,6 +18,7 @@ def main(argv=None) -> int:
     ap.add_argument("--ys", type=float, nargs="+", default=[-0.4, -0.3, -0.2, -0.1, 0.0, 0.1, 0.2, 0.3, 0.4])
     ap.add_argument("--z", type=float, nargs="+", default=[0.03, 0.25])
     ap.add_argument("--steps", type=int, default=250)
+    ap.add_argument("--yaw", type=float, default=0.0, help="deg: gripper yaw about world z (pointing down)")
     a = ap.parse_args(argv)
     import torch
 
@@ -33,7 +34,11 @@ def main(argv=None) -> int:
     sim.reset([5] * B)
     tgt = torch.tensor([(0.0, 0.0, 0.3)] + [(x, y, z) for x, y, z in grid], device=sim.device)
     tgt[:, 2] += sc.table_z
-    down = torch.tensor([0.0, 1.0, 0.0, 0.0], device=sim.device).repeat(B, 1)
+    import math
+
+    h = math.radians(a.yaw) / 2
+    down = quat_mul(torch.tensor([math.cos(h), 0.0, 0.0, math.sin(h)], device=sim.device)[None],
+                    torch.tensor([0.0, 1.0, 0.0, 0.0], device=sim.device)[None]).repeat(B, 1)
     for _ in range(a.steps):
         st = sim.state_torch()
         act = torch.zeros(B, 7, device=sim.device)
