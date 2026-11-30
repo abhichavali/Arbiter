@@ -25,7 +25,22 @@ from . import features as F
 from .to_lerobot import episode_list
 
 
-def load_all(demos: str, split: str, max_per_cell: int = 0):
+def trim_mask(a: np.ndarray, lead_thresh: float = 0.05, min_lead: int = 10) -> np.ndarray:
+    """Frames to KEEP when trimming the demonstrator's pauses (variant ``--trim``): (1) the leading wait for the first
+    plan (hold-controller jitter until the first step >= ``min_lead`` with max|a_xyz,rot| > ``lead_thresh``),
+    (2) exact zero-motion frames (max|a[:6]| < 1e-3: Arbiter action delay / chunk switches). These pauses come from
+    the stack's internal timers (planner latency, action delay), which the images cannot show; kept, they alias
+    identical observations to both 'wait' and 'go'."""
+    mag = np.abs(a[:, :6]).max(1)
+    keep = mag >= 1e-3
+    big = np.nonzero((mag > lead_thresh) & (np.arange(len(a)) >= min_lead))[0]
+    if len(big):
+        keep[: big[0]] = False
+    keep[-1] = True
+    return keep
+
+
+def load_all(demos: str, split: str, max_per_cell: int = 0, trim: bool = False):
     eps = []
     seen: dict = {}
     for p in episode_list(demos, split):
@@ -36,7 +51,9 @@ def load_all(demos: str, split: str, max_per_cell: int = 0):
         seen[c] = seen.get(c, 0) + 1
         z = np.load(p)
         assert (z["img_step"] == np.arange(len(z["action"]))).all()
-        eps.append({"state": z["state"].astype(np.float32), "action": z["action"].astype(np.float32),
+        A = z["action"].astype(np.float32)
+        idx = np.nonzero(trim_mask(A))[0] if trim else np.arange(len(A))
+        eps.append({"state": z["state"].astype(np.float32)[idx], "action": A[idx], "frame": idx,
                     "task": m["task"], "instruction": m["instruction"], "id": m["episode_id"],
                     **{f"{c}_{k}": z[f"{c}_{k}"] for c in F.CAMERAS for k in ("jpeg", "off")}})
     return eps
@@ -61,7 +78,7 @@ class DemoDataset:
         idx = np.minimum(np.arange(t, t + self.H), T - 1)
         out = {}
         for c in F.CAMERAS:
-            im = F.jpeg_decode(F.unpack(e[f"{c}_jpeg"], e[f"{c}_off"], t))
+            im = F.jpeg_decode(F.unpack(e[f"{c}_jpeg"], e[f"{c}_off"], int(e["frame"][t])))
             out[f"observation.images.{c}"] = torch.from_numpy(im).permute(2, 0, 1).float() / 255.0
         st = e["state"][t]
         if self.state_mode == "zero":
@@ -92,7 +109,7 @@ def stats(eps, rng: np.random.Generator):
         px = []
         for _ in range(2000):
             e = eps[int(rng.integers(len(eps)))]
-            t = int(rng.integers(len(e[f"{c}_off"]) - 1))
+            t = int(e["frame"][int(rng.integers(len(e["frame"])))])
             im = F.jpeg_decode(F.unpack(e[f"{c}_jpeg"], e[f"{c}_off"], t)).reshape(-1, 3)
             px.append(im[rng.integers(len(im), size=4096)].astype(np.float32) / 255.0)
         px = np.concatenate(px)
@@ -116,6 +133,7 @@ def main(argv=None) -> int:
     ap.add_argument("--use-vae", type=int, default=1)
     ap.add_argument("--lr", type=float, default=1e-5)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--trim", action="store_true", help="drop the demonstrator's pauses (see trim_mask)")
     a = ap.parse_args(argv)
     import torch
     from lerobot.configs.types import FeatureType, PolicyFeature
@@ -128,7 +146,7 @@ def main(argv=None) -> int:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
-    eps = load_all(a.demos, "train", a.max_per_cell)
+    eps = load_all(a.demos, "train", a.max_per_cell, a.trim)
     ds = DemoDataset(eps, a.chunk, a.state_mode)
     print(f"[train_fast] {len(eps)} episodes {len(ds)} frames loaded in {time.time() - t0:.0f}s", flush=True)
     hw = F.IMAGE_HW
