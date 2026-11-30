@@ -281,6 +281,9 @@ def train(cfg: dict, budget: dict, args, model=None) -> dict:
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda)
     st = TrainState()
     resumed = None if args.smoke else load_checkpoint(out, model, opt, sched)
+    if not resumed and getattr(args, "init_adapter", None):  # envs branch: fine-tune FROM an existing adapter (r2b)
+        model.load_lora(Path(args.init_adapter))
+        print(f"[train_lora] initialised LoRA/readout weights from {args.init_adapter}")
     if resumed:
         st, rng_state = resumed
         rng.bit_generator.state = rng_state
@@ -443,6 +446,8 @@ def main(argv=None):
     ap.add_argument("--max-steps", type=int, default=None)
     ap.add_argument("--tiny", action="store_true", help="CPU TinyArbiter stand-in")
     ap.add_argument("--tiny-qwen", action="store_true", help="CPU random tiny Qwen3.5 + LoRA")
+    ap.add_argument("--init-adapter", default=None, help="start from this saved LoRA dir (e.g. lora_r16_r2b/final); "
+                    "ignored when --out already has a checkpoint to resume")
     args = ap.parse_args(argv)
     res = train(load_yaml(args.config), load_yaml(args.budget), args)
     print(json.dumps(res, default=str))
