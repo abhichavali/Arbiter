@@ -58,7 +58,7 @@ def main(argv=None) -> int:
     print("actuators", {k: v.joint_names for k, v in r.actuators.items()})
     if a.sweep:
         j = r.find_joints(a.sweep[0])[0]
-        sel = [k for k, n in enumerate(r.body_names) if any(s in n.lower() for s in ("finger", "pad", "knuckle", "tip"))]
+        sel = [k for k, n in enumerate(r.body_names) if any(s in n.lower() for s in ("finger", "pad", "knuckle", "tip", "gripper"))]
         for v in np.linspace(float(a.sweep[1]), float(a.sweep[2]), 6):
             tgt = d.default_joint_pos.clone()
             tgt[:, j] = float(v)
