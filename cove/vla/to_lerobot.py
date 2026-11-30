@@ -38,7 +38,8 @@ def onehot(task: str) -> np.ndarray:
 
 def episode_list(demos: str, split: str, frac: float = 0.05) -> list[Path]:
     out = []
-    for j in sorted(glob.glob(str(Path(demos) / "*.json"))):
+    files = sorted(j for d in demos.split(",") for j in glob.glob(str(Path(d) / "*.json")))
+    for j in files:
         m = json.loads(Path(j).read_text())
         if not m.get("success"):
             continue
@@ -64,12 +65,40 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--split", default="train", choices=("train", "heldout"))
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--threads", type=int, default=16)
+    ap.add_argument("--shard", default="0/1", help="i/k: convert every k-th episode starting at i (parallel shards)")
+    ap.add_argument("--merge", default=None, help="comma list of shard roots -> one dataset at --root")
+    ap.add_argument("--max-per-cell", type=int, default=0, help="data-size variant: first N episodes per cell")
     a = ap.parse_args(argv)
+    if a.merge:
+        from lerobot.datasets.aggregate import aggregate_datasets
+
+        roots = [Path(r) for r in a.merge.split(",")]
+        aggregate_datasets([a.repo_id] * len(roots), a.repo_id, roots=roots, aggr_root=Path(a.root))
+        idx, base = [], 0
+        for r in roots:
+            sub = json.loads((r / "cove_index.json").read_text())
+            idx += [{**x, "episode_index": base + x["episode_index"]} for x in sub]
+            base += len(sub)
+        Path(a.root, "cove_index.json").write_text(json.dumps(idx))
+        print(f"[to_lerobot] merged {len(roots)} shards: {len(idx)} episodes {sum(x['frames'] for x in idx)} frames")
+        return 0
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
     from .demo_record import load_demo
 
     eps = episode_list(a.demos, a.split)
+    if a.max_per_cell:
+        seen: dict = {}
+        keep = []
+        for p in eps:
+            m = json.loads(p.with_suffix(".json").read_text())
+            c = (m["task"], m["kind"])
+            if seen.get(c, 0) < a.max_per_cell:
+                keep.append(p)
+                seen[c] = seen.get(c, 0) + 1
+        eps = keep
+    si, sk = (int(x) for x in a.shard.split("/"))
+    eps = eps[si::sk]
     if a.limit:
         eps = eps[: a.limit]
     print(f"[to_lerobot] {len(eps)} successful {a.split} episodes", flush=True)
