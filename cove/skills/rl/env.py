@@ -52,12 +52,29 @@ def slot_indices(card: SkillCard, params: dict[str, Any], names: Sequence[str]) 
     return oi, di, fp
 
 
+from dataclasses import dataclass
+
+
+@dataclass
+class RobustConfig:
+    """Recipe-wide robustness (docs/SKILL_RL_RECIPE_ENV3.md). Defaults = off (the env-1 recipe)."""
+
+    max_delay: int = 0  # actions delayed by U{0..max_delay} control steps, sampled per episode
+    perturb_prob: float = 0.0  # per env and step: push the skill's object or bump the end effector (50/50)
+    push_mag: tuple[float, float] = (0.35, 0.8)  # x 6 cm (IsaacSim push)
+    bump_mag: tuple[float, float] = (0.35, 0.65)  # x 3 cm (IsaacSim ee_bump)
+
+    @classmethod
+    def recipe_env3(cls) -> "RobustConfig":
+        return cls(max_delay=2, perturb_prob=1.0 / 150.0)
+
+
 class SkillRLEnv:
     def __init__(self, sim: SimBackend, cards: dict[str, SkillCard], bank: StartBank, spec: ObsSpec,
                  device: str = "cpu", history: int = 8, perception: PerceptionConfig | None = None,
                  reward: RewardConfig | None = None, seed: int = 0, reset_prob: float = 0.3,
                  noise_scale: float = 1.0, max_restores_per_step: int | None = None,
-                 specs: dict[str, Any] | None = None):
+                 specs: dict[str, Any] | None = None, robust: "RobustConfig | None" = None):
         from cove.skills.spec import default_reward, seed_spec
 
         self.rcfg = reward or RewardConfig()
@@ -84,6 +101,11 @@ class SkillRLEnv:
         self.names = list(self.scene.names)
         self.sizes_t = torch.tensor(spec.sizes, dtype=torch.float32, device=device)
         self.noise = TorchPerception(B, len(self.names), perception, device=device, seed=seed, scale=noise_scale)
+        # recipe-wide robustness (docs/SKILL_RL_RECIPE_ENV3.md); default off = previous behaviour
+        self.robust = robust or RobustConfig()
+        self._abuf = torch.zeros(self.robust.max_delay + 1, B, ACTION_DIM, device=device)  # [0] = newest
+        self._delay = np.zeros(B, np.int64)
+        self.n_perturb = 0
         usable = [i for i, c in enumerate(bank.cases) if c.skill in spec.skills and
                   (len(bank.snaps[i]) > 0 or self._fresh_ok(c))]
         if not usable:
@@ -174,6 +196,9 @@ class SkillRLEnv:
                     p.name, 0.5 * (p.lo + p.hi) if p.lo is not None and p.hi is not None else 0.0)))
             self.gates[e] = {t.gate: format_template(t.gate, case.params) for t in sp.reward if t.gate}
         tid = torch.as_tensor(ids, device=self.device)
+        if hasattr(self, "_abuf"):
+            self._abuf[:, tid] = 0.0
+            self._delay[ids] = self.rng.integers(0, self.robust.max_delay + 1, size=len(ids))
         self.episode_length_buf[tid] = 0
         self.prev_a[tid] = 0.0
         self.noise.reset(tid)
@@ -255,10 +280,18 @@ class SkillRLEnv:
         t0 = time.perf_counter()
         a = actions.detach().clamp(-1.0, 1.0)
         a_np = a.cpu().numpy().astype(np.float64)
+        a_exec = a
+        if self.robust.max_delay > 0:  # action delay jitter: each env executes its action from d steps ago
+            self._abuf = torch.roll(self._abuf, 1, dims=0)
+            self._abuf[0] = a
+            d = torch.as_tensor(self._delay, device=self.device)
+            a_exec = self._abuf[d, torch.arange(self.num_envs, device=self.device)]
+        if self.robust.perturb_prob > 0:
+            self._perturb()
         if hasattr(self.sim, "step_torch"):
-            self.sim.step_torch(a)
+            self.sim.step_torch(a_exec)
         else:
-            self.sim.step(a_np)
+            self.sim.step(a_exec.cpu().numpy().astype(np.float64))
         t1 = time.perf_counter()
         st, stt = self._read_state()
         t2 = time.perf_counter()
@@ -298,6 +331,24 @@ class SkillRLEnv:
         obs = self._observe(st, stt)
         return (obs, torch.as_tensor(r, dtype=torch.float32, device=self.device),
                 torch.as_tensor(done, device=self.device), extras)
+
+    def _perturb(self) -> None:
+        """Mid-skill perturbations: with probability ``perturb_prob`` per env and step, push the skill's object
+        or bump the end effector (backend ``disturb``; the same events the evaluation disturbances use)."""
+        from cove.core.types import Disturbance
+
+        hit = np.nonzero(self.rng.random(self.num_envs) < self.robust.perturb_prob)[0]
+        if not len(hit):
+            return
+        kinds = self.rng.random(len(hit)) < 0.5
+        for e, push in zip(hit, kinds):
+            if push:
+                mag = float(self.rng.uniform(*self.robust.push_mag))
+                d = Disturbance("push", self.names[int(self.obj[e])], mag)
+            else:
+                d = Disturbance("ee_bump", None, float(self.rng.uniform(*self.robust.bump_mag)))
+            self.sim.disturb(d, [int(e)])
+        self.n_perturb += len(hit)
 
     def pop_stats(self) -> dict[str, float]:
         out = {k: float(np.mean(v)) for k, v in self.ep_stats.items() if v}

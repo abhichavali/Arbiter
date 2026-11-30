@@ -1,0 +1,74 @@
+# Fixed RL recipe for the environment-3 (kitchen, Galbot) skill library
+
+Written 2026-11-30, BEFORE any skill was authored, so that it cannot be tuned per skill. Applies to every skill spec
+that Muse Ember authors for env 3 (docs/SKILL_LIBRARY_BUILD.md: Ember = author, Sonnet 5.5 = verifier, one fixed
+recipe trains every spec). Changing anything here after the pilot is a recorded decision (DECISIONS.md), applied to
+every skill and re-run for every skill already trained.
+
+## Division of labour (boss / user, 2026-11-30)
+- Ember writes **structured data only**: card, params, reward terms chosen and weighted from the fixed vocabulary
+  `cove/skills/rl/rewards.py:TERMS`, start-state distribution (init sampler mix), termination predicates, duration,
+  reward-population variants. Its output is parsed and schema-validated (`cove/skills/spec.py`,
+  `cove/coevolve/author.py`); anything outside the schema is rejected and logged. **No Ember-written code runs.**
+  A reward term missing from the vocabulary may be *requested* in the spec; I (or Sonnet) decide whether to
+  implement it.
+- Sonnet 5.5 (fresh context per skill) writes the **success predicate** from the card / params / predicate DSL only
+  (`cove/coevolve/verifier.py`; never sees reward, terminate, init sampler or author notes).
+- I write all training code: this recipe, env wrappers, reward-term implementations, randomisation, evaluation.
+
+## Robot and action interface
+- Robot: Galbot One Charlie, base pinned (no locomotion, no balance control), left arm + parallel jaw
+  (`cove/envs/robots.py: GALBOT`). IK over the 4 torso ("waist") joints + 7 left-arm joints with a null-space posture
+  term (option A). The right arm, head and wheels stay at the asset's defaults.
+- **Action interface: the same 7-D end-effector delta as every other skill** (TCP delta 1 cm / 0.05 rad per 50 Hz
+  step, absolute gripper-opening target in Franka-equivalent metres). Chosen over a joint-space (waist + arm deltas)
+  interface because (a) the Arbiter, planner cards, scripted fallbacks and branching all assume one skill ABI, and a
+  joint-space policy would be robot-specific (11-D here, different on every robot); (b) the IK is one batched torch
+  solve per physics substep, small next to PhysX stepping (measured cost reported in the pilot); (c) the waist+arm
+  IK reached 29/36 counter-level and 36/36 cells 15 cm above the counter on box 1 where arm-only IK reached 0-8/49.
+  Cost of the choice: the policy cannot exploit null-space motion; recorded as an open question.
+
+## PPO teacher -> DAgger student (code: `cove/skills/rl/train.py`, `ppo.py`, `distill.py`)
+Identical for every skill:
+| item | value |
+|---|---|
+| parallel envs | 512 (GPU is shared on box 1; was 2048 in configs/skills.yaml) |
+| rollout steps | 32 |
+| teacher PPO iterations | 600 (= 9.8 M env steps per skill) |
+| student DAgger iterations | 150 |
+| PPO | `PPOConfig` defaults: 5 epochs, 4 minibatches, clip 0.2, gamma 0.99, lambda 0.95, lr 3e-4 (adaptive, KL 0.01), entropy 0.003, MLP 256-256-128 |
+| student input | last 8 noisy-perception feature frames (history 8) |
+| fallback | reward population only if the first run fails the bar: 6 Ember variants x 200 teacher / 50 student iterations, winner chosen by the verifier predicate (never by reward), finished to the full budget; cap 6 GPU-h per skill; still failing -> flagged for Sonnet / boss diagnosis (no loop) |
+
+## Robustness (same for every skill; train AND eval)
+Training-time randomisation:
+- object pose: scene layout sampling (`sample_layout`: positions with jitter, full yaw range), fixtures +-2 cm;
+- object size: NOT randomised (Isaac Lab can only rescale prims before the simulation starts; per-episode size
+  randomisation is not available in this backend; stated as a limitation);
+- mass x U(0.7, 1.3), friction U(0.5, 1.2) (backend dynamics randomisation);
+- start states wider than nominal: the start bank mixes fresh resets, predecessor-terminal states, interrupted
+  chunks and 30 % disturbed states (object pushed, tipped, slipped, ee bumped) as each spec's init sampler requests;
+- observation noise: `TorchPerception` with the evaluation perception settings (noise, drifting bias, latency,
+  dropped readings, outliers) - the same model the Arbiter stack's noisy-state skills see;
+- action delay jitter: per episode, actions delayed by 0, 1 or 2 control steps (uniform) **(new)**.
+Training-time perturbations mid-skill **(new)**: each step, with probability 1/150 per env, either a push of the
+skill's object (2-5 cm, random horizontal direction, `push` disturbance at magnitude 0.35-0.8) or an end-effector
+bump (1-2 cm, `ee_bump` at magnitude 0.35-0.65), chosen 50/50.
+
+## Evaluation and pass bar (fixed)
+- Held-out start bank (fresh seeds, never used in training), 256 episodes nominal (no mid-skill perturbation, no
+  action delay) and 256 episodes perturbed (the training perturbation process + delay jitter), student policy,
+  deterministic actions, noisy perception in both.
+- Success = the **Sonnet-written predicate** at the end of the chunk (never the reward).
+- **Pass: perturbed success >= 0.60.** Nominal success is reported alongside. A skill that fails is reported as
+  failed with both rates, not dropped or hand-fixed.
+- Each skill card records: measured precondition region (fraction of held-out start states where the precondition
+  holds, and the start-case mix), nominal and perturbed success rates, mean duration.
+
+## Implementation status (to be completed before the pilot)
+- existing and reused: spec schema + validation, Ember author with bounded retries, Sonnet verifier with
+  whitelisted request, PPO/DAgger, perception noise, dynamics randomisation, start bank, fallback populations.
+- added (recipe-wide, not per skill): action delay jitter and mid-skill perturbations
+  (`cove/skills/rl/env.py: RobustConfig.recipe_env3()`; off by default so env 1 is unchanged).
+- to add: scene/robot selection in `train.py` (it hard-codes the env-1 counter), perturbed evaluation pass, card
+  annotation.
