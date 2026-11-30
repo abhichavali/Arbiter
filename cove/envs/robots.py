@@ -26,12 +26,12 @@ class RobotSpec:
     asset: str  # "module:ATTR" of an isaaclab ArticulationCfg
     arm_joints: str  # regex (preserve_order) of the arm joints the IK drives
     drive_joints: str  # regex of the gripper joint(s) we command (others are passive / mimic)
+    hand_body: str  # body the TCP is rigidly attached to
+    tcp_offset: tuple[float, float, float]  # TCP in the hand-body frame (m)
     # per commanded joint (find_joints order): target = sign * drive value. Robotiq: all six linkage joints get
     # consistent targets (as Isaac Lab's gear-assembly task does); driving only finger_joint let the linkage fight
     # the drive and pushed the wrist (box 2)
     drive_signs: tuple[float, ...] = (1.0,)
-    hand_body: str  # body the TCP is rigidly attached to
-    tcp_offset: tuple[float, float, float]  # TCP in the hand-body frame (m)
     tcp_quat: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)  # hand -> Franka-convention TCP frame (wxyz)
     # gripper opening: measured from two pad-carrying bodies along the TCP y axis:
     #   width = width_c - (y_left - y_right)   (y in the TCP frame, metres)
