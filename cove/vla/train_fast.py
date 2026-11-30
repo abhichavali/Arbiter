@@ -40,11 +40,13 @@ def trim_mask(a: np.ndarray, lead_thresh: float = 0.05, min_lead: int = 10) -> n
     return keep
 
 
-def load_all(demos: str, split: str, max_per_cell: int = 0, trim: bool = False):
+def load_all(demos: str, split: str, max_per_cell: int = 0, trim: bool = False, seed_range=None):
     eps = []
     seen: dict = {}
     for p in episode_list(demos, split):
         m = json.loads(p.with_suffix(".json").read_text())
+        if seed_range is not None and not (seed_range[0] <= int(m["seed"]) <= seed_range[1]):
+            continue
         c = (m["task"], m["kind"])
         if max_per_cell and seen.get(c, 0) >= max_per_cell:
             continue
@@ -134,6 +136,8 @@ def main(argv=None) -> int:
     ap.add_argument("--lr", type=float, default=1e-5)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--trim", action="store_true", help="drop the demonstrator's pauses (see trim_mask)")
+    ap.add_argument("--seed-range", default=None, help="lo,hi: only demos with these seeds (overfit sanity check)")
+    ap.add_argument("--all-splits", action="store_true", help="include the held-out 5%% too (overfit sanity check only)")
     a = ap.parse_args(argv)
     import torch
     from lerobot.configs.types import FeatureType, PolicyFeature
@@ -146,7 +150,10 @@ def main(argv=None) -> int:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
-    eps = load_all(a.demos, "train", a.max_per_cell, a.trim)
+    sr = tuple(int(x) for x in a.seed_range.split(",")) if a.seed_range else None
+    eps = load_all(a.demos, "train", a.max_per_cell, a.trim, sr)
+    if a.all_splits:
+        eps += load_all(a.demos, "heldout", a.max_per_cell, a.trim, sr)
     ds = DemoDataset(eps, a.chunk, a.state_mode)
     print(f"[train_fast] {len(eps)} episodes {len(ds)} frames loaded in {time.time() - t0:.0f}s", flush=True)
     hw = F.IMAGE_HW
