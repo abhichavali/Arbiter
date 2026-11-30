@@ -42,6 +42,10 @@ class VLAParams:
     max_exec: int | None = None  # execute at most this many steps of a chunk (then hold) - None = whole chunk
     jpeg_quality: int | None = 95  # JPEG round trip at run time = the demos' storage (None = raw frames)
     image_hw: tuple[int, int] = F.IMAGE_HW
+    # True: a chunk predicted from the observation at t and available at t + d is executed from its element d on
+    # (element k is meant for step t + k; the d actions that elapsed during inference are skipped, as in real-time
+    # chunking). False (v1 runs): element 0 is executed at t + d.
+    align_delay: bool = False
 
     @classmethod
     def from_spec(cls, spec: dict[str, Any]) -> "VLAParams":
@@ -59,7 +63,7 @@ class _VEnv:
     events: list[DisturbanceEvent]
     trigger_at: dict[int, int] = field(default_factory=dict)
     disturb: list[dict[str, Any]] = field(default_factory=list)
-    chunks: list[tuple[int, np.ndarray]] = field(default_factory=list)  # (start step, (H, 7))
+    chunks: list[tuple[int, np.ndarray, int]] = field(default_factory=list)  # (index-0 step, (H, 7), first usable step)
     success_step: int | None = None
     ended: bool = False
     end_step: int = 0
@@ -71,10 +75,10 @@ class _VEnv:
 
 def _action(env: _VEnv, t: int, p: VLAParams) -> np.ndarray | None:
     cov = []
-    for s, ch in env.chunks:
+    for s, ch, avail in env.chunks:
         k = t - s
-        lim = len(ch) if p.max_exec is None else min(len(ch), int(p.max_exec))
-        if 0 <= k < lim:
+        lim = len(ch) if p.max_exec is None else min(len(ch), int(p.max_exec) + (avail - s))
+        if t >= avail and 0 <= k < lim:
             cov.append(ch[k])
     if not cov:
         return None
@@ -98,9 +102,10 @@ def run_batch_vla(sim, library, episodes: Sequence[EvalEpisode], method: MethodR
         episodes = [replace(episodes[1], episode_id="__idle_slot0__")] + list(episodes[1:])
     seeds = [e.seed for e in episodes] + [10**9 + k for k in range(B - n)]
     sim.reset(seeds)
-    policy = method.make_arbiter(0, episodes[0])
     envs: list[_VEnv] = []
+    policy = None
     for e, ep in enumerate(episodes):
+        policy = method.make_arbiter(e, ep)  # same client for every env (per-env call keeps EpisodeRecorder bindings)
         ctx = task_context(data_cfg, ep.task, scene.scene)
         envs.append(_VEnv(ep, ctx, ctx.task.format(descriptions(sim, e)).goal, list(ep.disturbances)))
     if idle0:
@@ -160,7 +165,8 @@ def run_batch_vla(sim, library, episodes: Sequence[EvalEpisode], method: MethodR
             d = p.delay_steps if p.delay_mode == "fixed" else int(math.ceil(comp_ms / (CONTROL_DT * 1000.0)))
             for k, e in enumerate(active):
                 env = envs[e]
-                env.chunks.append((t + d, np.clip(np.asarray(chunks[k], float), -1.0, 1.0)))
+                ch = np.clip(np.asarray(chunks[k], float), -1.0, 1.0)
+                env.chunks.append((t if p.align_delay else t + d, ch, t + d))
                 env.chunks = [c for c in env.chunks if t - c[0] < len(c[1]) + p.infer_every][-64:]
                 env.n_infer += 1
                 env.lat_ms.append(comp_ms)
