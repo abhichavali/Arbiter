@@ -67,16 +67,16 @@ UR10E_2F85 = RobotSpec(
     tcp_offset=(0.0, 0.0, 0.136),
     pad_bodies=("left_inner_finger", "right_inner_finger"),
     width_c=0.087,
-    cmd_table=((0.087, 0.0), (0.0722, 0.16), (0.0560, 0.32), (0.0384, 0.48), (0.0204, 0.64), (0.0022, 0.80),
-               (0.0, 0.8203)),
+    # (no entry at the 0.8203 rad joint limit: driving the 4-bar linkage into its limit made the arm drift on box 2)
+    cmd_table=((0.087, 0.0), (0.0722, 0.16), (0.0560, 0.32), (0.0384, 0.48), (0.0204, 0.64), (0.0022, 0.78)),
     grip_squeeze=0.04,
     max_opening=0.087,
     # box 2: descending onto the 11 cm can stalled with the TCP 4.3 cm below its top (palm on the can)
     finger_depth=0.035,
     # the asset's drive (stiffness 11.25, velocity limit 1 rad/s) closed 8 mm in 0.4 s on box 2 and the latch took
     # that slow closing for contact; a Robotiq 2F-85 closes at up to 150 mm/s and grips with 20-235 N
-    actuator_overrides={"gripper_drive": {"stiffness": 200.0, "damping": 6.0, "velocity_limit_sim": 4.0,
-                                          "effort_limit_sim": 20.0}},
+    actuator_overrides={"gripper_drive": {"stiffness": 60.0, "damping": 2.0, "velocity_limit_sim": 3.0,
+                                          "effort_limit_sim": 10.0}},
     seed_joint_pos={"shoulder_pan_joint": 0.0, "shoulder_lift_joint": -1.9, "elbow_joint": 1.9,
                     "wrist_1_joint": -1.5708, "wrist_2_joint": -1.5708, "wrist_3_joint": 0.0},
     base_pos=(-0.10, 0.0, 0.0),
