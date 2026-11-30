@@ -287,7 +287,8 @@ class IsaacSim:
             base = base + torch.tensor(rs.base_pos, device=dev)
         self._ws_lo = torch.tensor(self.spec.workspace_lo, device=dev) - base - self.cfg.workspace_slack
         self._ws_hi = torch.tensor(self.spec.workspace_hi, device=dev) - base + self.cfg.workspace_slack
-        self._ws_lo[2] = max(float(self._ws_lo[2]), 0.005)  # never command the TCP into the counter top
+        # never command the TCP into the counter top (root frame; a non-Franka root may sit above the counter)
+        self._ws_lo[2] = max(float(self._ws_lo[2]), 0.005 - (rs.base_pos[2] if rs is not None else 0.0))
 
         # physics-material / mass defaults (PhysX tensor API lives on CPU)
         self._mat_default = [o.root_physx_view.get_material_properties().clone() for o in self.objects]

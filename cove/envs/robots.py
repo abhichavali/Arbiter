@@ -122,7 +122,7 @@ OPENARM = RobotSpec(
     max_opening=0.088,
     finger_depth=0.05,
     seed_joint_pos={},  # the asset's default (j1 1.57, j3 -1.57, j4 1.57; Isaac Lab's lift-task start pose)
-    base_pos=(0.0, 0.0, 0.0),
+    base_pos=(0.0, 0.0, 0.35),
     actuator_overrides={},
 )
 
