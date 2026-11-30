@@ -15,6 +15,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--scene", required=True)
     ap.add_argument("--robot", default=None, help="override the scene's robot (cove/envs/robots.py name)")
+    ap.add_argument("--base", type=float, nargs=3, default=None, help="probe only: override RobotSpec.base_pos")
+    ap.add_argument("--seed-joints", default=None, help="probe only: override RobotSpec.seed_joint_pos, name=val,...")
     ap.add_argument("--xs", type=float, nargs="+", default=[0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75])
     ap.add_argument("--ys", type=float, nargs="+", default=[-0.4, -0.3, -0.2, -0.1, 0.0, 0.1, 0.2, 0.3, 0.4])
     ap.add_argument("--z", type=float, nargs="+", default=[0.03, 0.25])
@@ -30,6 +32,19 @@ def main(argv=None) -> int:
         import dataclasses
 
         sc = dataclasses.replace(sc, robot=a.robot)
+    if a.base or a.seed_joints:
+        import dataclasses as _dc
+
+        from cove.envs import robots as _r
+
+        rs = _r.ROBOTS[sc.robot]
+        kw = {}
+        if a.base:
+            kw["base_pos"] = tuple(a.base)
+        if a.seed_joints:
+            kw["seed_joint_pos"] = {k: float(v) for k, v in (x.split("=") for x in a.seed_joints.split(","))}
+        _r.ROBOTS[sc.robot] = _dc.replace(rs, **kw)
+        print("probe override", kw, flush=True)
     grid = [(x, y, z) for z in a.z for x in a.xs for y in a.ys]
     B = len(grid) + 1
     sim = IsaacSim(sc, num_envs=B, cfg=IsaacSimCfg(cameras=False))
