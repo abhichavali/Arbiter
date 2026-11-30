@@ -53,6 +53,9 @@ class RobotSpec:
     # Franka's: the palm hits a tall object's top before the TCP reaches its centre). None = no limit (Franka).
     finger_depth: float | None = None
     actuator_overrides: dict = field(default_factory=dict)  # actuator group -> {field: value} (ImplicitActuatorCfg)
+    # approach-pose retune: the physical gripper is pitched by this angle about the closing (TCP y) axis relative to
+    # the skills' "pointing down" TCP frame (robots whose wrists cannot point straight down over the counter)
+    approach_pitch_deg: float = 0.0
     nullspace_gain: float = 0.0  # >0: null-space pull of the IK toward the home posture (redundant arms)
     latch_vel: float = 0.02  # m/s: the grip latch counts the fingers as blocked below this opening rate (Franka: 0.02)
 

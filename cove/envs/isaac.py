@@ -269,7 +269,13 @@ class IsaacSim:
         self._jacobi_cols = self._arm_ids_t if self.robot.is_fixed_base else self._arm_ids_t + 6
         self._tcp_off = torch.tensor(rs.tcp_offset if rs else FRANKA_TCP_OFFSET, device=dev).repeat(B, 1)
         if rs is not None:
-            self._tcp_rot = torch.tensor(rs.tcp_quat, device=dev, dtype=torch.float32).repeat(B, 1)
+            q0 = torch.tensor(rs.tcp_quat, device=dev, dtype=torch.float32)
+            if rs.approach_pitch_deg:
+                from isaaclab.utils.math import quat_mul as _qm
+
+                h = math.radians(rs.approach_pitch_deg) / 2
+                q0 = _qm(q0[None], torch.tensor([[math.cos(h), 0.0, math.sin(h), 0.0]], device=dev))[0]
+            self._tcp_rot = q0.repeat(B, 1)
             self._pad_idx = [self.robot.find_bodies(n)[0][0] for n in rs.pad_bodies] if rs.pad_bodies[0] else []
             self._w_prev = torch.full((B,), GRIPPER_MAX_WIDTH, device=dev)
             assert len(rs.drive_signs) == len(self._fin_ids), (rs.drive_signs, fin_ids)
