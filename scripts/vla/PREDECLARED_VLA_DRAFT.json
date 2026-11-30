@@ -1,0 +1,21 @@
+{
+ "status": "DRAFT - no test episode before the boss's go; selection fields are filled and frozen before the first test episode",
+ "name": "VLA baseline pre-declared test (round two)",
+ "seeds": "2000400..2000599 (n=200), eval_split=test, episode_offset 400..599 in 5 blocks of 40 (offsets 400,440,480,520,560), crossed design, the same episodes, disturbance schedules and episode ids as the stored round-two Arbiter r2b and greedy arms (runs/eval/test_r2/*_off*)",
+ "harness": {
+  "eval_config": "configs/round2/eval_upright_trained.yaml (unchanged), render_hw [512,512], num_envs 13 (Isaac slot 0 idle), loop.max_steps 900, post_success_steps 12, success = final checkpoint predicate at the 6-step ticks",
+  "require_code_md5": "d5a69f3f885683198300e962103eb15d",
+  "require_code_md5_v2": "2184933c5c7740f5afbfef564b69dc40",
+  "method": "kind vla_chunk (cove/vla/loop.py, branch vla @ <commit frozen at selection>): no planner, no skills, no Switcher, no privileged state; inputs = both head cameras (512 render -> 256 bilinear, JPEG q95 round trip), 17-D robot state, instruction text",
+  "timing": "sim time; policy queried every infer_every steps; chunk applied from t + delay_steps (fixed; >= 4 = the delay every method gets; larger if the measured p95 single-batch compute exceeds 80 ms); previous chunk runs open-loop meanwhile; sim never slowed"
+ },
+ "arms": {
+  "act": {"checkpoint": "<path>", "model_safetensors_md5": "<md5>", "vla_params": "<infer_every / exec / ensemble_m / max_exec / jpeg / state_mode>", "val60": "<k/60>", "train_cmd": "<exact lerobot-train command>"},
+  "smolvla": {"checkpoint": "<path>", "model_safetensors_md5": "<md5>", "vla_params": "<...>", "val60": "<k/60>", "train_cmd": "<exact lerobot-train command>"}
+ },
+ "selection_rule": "per baseline, the variant with the highest crossed val60 success (ties: fewer GPU-h, then earlier variant); every variant tried is listed with its val60 score in RESULTS.md / DECISIONS.md",
+ "primary": "Arbiter r2b (stored test_r2 arms, 159/200) vs the better of the two selected VLA baselines by val60, paired on episode id: difference in success rate with 95% paired bootstrap CI (n_boot 2000, seed 0, cove.eval.metrics.paired_diff); the second VLA baseline is reported with the same statistic as secondary",
+ "descriptive": ["each VLA arm vs greedy foresight (stored test_r2 greedy arms, paired)", "per cell (4 tasks x 5 kinds), per task, per disturbance kind", "recovery rate and time to recover", "policy compute latency p50/p95 per query and achieved query rate", "training cost: GPU-h (train + demo collection), number of demos / env steps, demonstrator (r2b stack with tracked stage + oracle top-ups)"],
+ "caveats": ["the demos are the Arbiter stack's own successful episodes (privileged tracked stage) plus oracle top-ups: the baseline clones the system it is compared with", "test blocks: infrastructure failure -> the unfinished block is rerun once whole on the same seeds and reported (same rule as PREDECLARED_ROUND2)"],
+ "go_rule": "none: the VLA test runs on the boss's go regardless of its val60 score (it is a baseline)"
+}
