@@ -19,6 +19,7 @@ def main(argv=None) -> int:
     ap.add_argument("--sweep", nargs=3, default=None)
     ap.add_argument("--fix-base", action="store_true")
     ap.add_argument("--frame", default=None, help="also print swept bodies in this body's local frame")
+    ap.add_argument("--joints", default=None, help="init joint positions name=val,name=val")
     ap.add_argument("--usd-bboxes", nargs="*", default=[], help="print local collision bboxes of these bodies")
     a = ap.parse_args(argv)
     from cove.envs.isaac import hard_exit, launch_app
@@ -32,6 +33,9 @@ def main(argv=None) -> int:
     mod, name = a.cfg.split(":")
     rc = getattr(importlib.import_module(mod), name).replace(prim_path="{ENV_REGEX_NS}/Robot")
     rc.init_state.pos = (0.0, 0.0, 0.9)
+    if a.joints:
+        rc.init_state.joint_pos = {**rc.init_state.joint_pos,
+                                   **{k: float(v) for k, v in (kv.split("=") for kv in a.joints.split(","))}}
     if a.fix_base:
         rc.spawn.articulation_props = rc.spawn.articulation_props.replace(fix_root_link=True)
     sim = sim_utils.SimulationContext(sim_utils.SimulationCfg(dt=0.005, device="cuda:0"))
@@ -41,6 +45,9 @@ def main(argv=None) -> int:
     scene = InteractiveScene(cfg)
     sim.reset()
     r = scene["robot"]
+    for _ in range(3):
+        sim.step(render=False)
+        scene.update(0.005)
     d = r.data
     print("fixed_base", r.is_fixed_base, "num_joints", r.num_joints, "num_bodies", r.num_bodies)
     lim = d.soft_joint_pos_limits[0].cpu().numpy() if hasattr(d, "soft_joint_pos_limits") else None
