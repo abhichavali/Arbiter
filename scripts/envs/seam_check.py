@@ -28,6 +28,9 @@ def main(argv=None) -> int:
     ap.add_argument("--video", type=int, default=3)
     ap.add_argument("--seed", type=int, default=21_700_000)
     ap.add_argument("--tasks", nargs="*", default=list(TASKS))
+    ap.add_argument("--conds", nargs="*", default=["nominal", "perturbed"])
+    ap.add_argument("--cam", choices=["overview", "shelf"], default="overview")
+    ap.add_argument("--skills", default=None, help="name=policy.pt,... overrides of the chain policies")
     a = ap.parse_args(argv)
     from cove.core.predicates import check_batch
     from cove.core.types import Disturbance
@@ -55,10 +58,13 @@ def main(argv=None) -> int:
     if a.video:
         tz, (cx, cy) = sc.table_z, sc.counter_center_xy
         eye, tgt = (cx + 0.05, 0.55, tz + 0.75), (cx - 0.05, -0.05, tz)
+        if a.cam == "shelf":  # sees the wall-cabinet shelf (0.80, 0.20, +0.24) from the front-left, below the cabinet top
+            eye, tgt = (0.45, -0.25, tz + 0.40), (0.80, 0.20, tz + 0.22)
         q = look_at_quat_world(eye, tgt)
         cam_eye = np.tile(np.asarray(eye, float), (B, 1))
         cam_q = np.tile(q, (B, 1))
-    for cond in ("nominal", "perturbed"):
+    over = dict(x.split("=", 1) for x in a.skills.split(",")) if a.skills else {}
+    for cond in a.conds:
         for ti, task in enumerate(a.tasks):
             obj, dest = TASKS[task]
             seeds = [a.seed + 1000 * ti + (0 if cond == "nominal" else 500) + e for e in range(B)]
@@ -84,7 +90,7 @@ def main(argv=None) -> int:
             stage_ok = []
             t0 = time.time()
             for name, pf in chain:
-                sk = RLSkill(P / name / "policy.pt", name, device="cuda:0")
+                sk = RLSkill(over.get(name, P / name / "policy.pt"), name, device="cuda:0")
                 r = run_skill(sim, sk, ids, pf(obj, dest), perception=per, on_step=on_step)
                 stage_ok.append(float(r.success.mean()))
             idle = np.zeros((B, 7))
@@ -95,6 +101,14 @@ def main(argv=None) -> int:
                 on_step(0, sim, ids, idle) if a.video else None
             st = sim.state()
             ok = check_batch(sc.task(task).success, st, info)[1:]
+            j, jd = info.index(obj), info.index(dest)
+            from cove.core.geometry import up_alignment
+
+            dump = [{"ok": bool(ok[k]), "obj_xyz_rel_dest": [round(float(x), 3) for x in st.obj_pos[k + 1, j] - st.obj_pos[k + 1, jd]],
+                     "obj_z_above_counter": round(float(st.obj_pos[k + 1, j, 2] - sc.table_z), 3),
+                     "upright": round(float(up_alignment(st.obj_quat[k + 1, j][None])[0]), 3),
+                     "present": bool(st.obj_pos[k + 1, j, 2] > sc.table_z - 0.5)} for k in range(len(ok))]
+            (out / f"final_{task}_{cond}.json").write_text(json.dumps(dump))
             held = check_batch("holding(any)", st, info)[1:]
             res["tasks"].setdefault(task, {})[cond] = {
                 "task_success": float(ok.mean()), "n_success": int(ok.sum()), "n": int(len(ok)),
