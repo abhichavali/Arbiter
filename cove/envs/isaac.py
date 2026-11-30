@@ -338,7 +338,8 @@ class IsaacSim:
         self.reset(seeds=[0] * self.num_envs)
         tgt = torch.as_tensor(np.asarray(self.spec.ee_home, float), device=self.device, dtype=torch.float32)
         down = torch.tensor([0.0, 1.0, 0.0, 0.0], device=self.device).repeat(self.num_envs, 1)
-        for _ in range(self.cfg.home_calib_steps):
+        n_calib = self.cfg.home_calib_steps if self.rspec is None else max(self.cfg.home_calib_steps, 600)
+        for _ in range(n_calib):
             st = self.state_torch()
             a = torch.zeros(self.num_envs, ACTION_DIM, device=self.device)
             a[:, :3] = ((tgt - st["ee_pos"]) / self.cfg.pos_scale).clamp(-1.0, 1.0) * 0.7

@@ -158,7 +158,7 @@ JACO2 = RobotSpec(
     seed_joint_pos={"j2n7s300_joint_1": 0.0, "j2n7s300_joint_2": 3.6, "j2n7s300_joint_3": 0.0,
                     "j2n7s300_joint_4": 1.2, "j2n7s300_joint_5": 0.0, "j2n7s300_joint_6": 2.2,
                     "j2n7s300_joint_7": 0.0},
-    base_pos=(-0.05, 0.0, 0.0),
+    base_pos=(0.05, 0.0, 0.0),
     disable_gravity=True,
     nullspace_gain=0.05,
     actuator_overrides={"arm": {"stiffness": 400.0, "damping": 80.0},
