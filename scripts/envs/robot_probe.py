@@ -18,6 +18,8 @@ def main(argv=None) -> int:
     ap.add_argument("cfg")
     ap.add_argument("--sweep", nargs=3, default=None)
     ap.add_argument("--fix-base", action="store_true")
+    ap.add_argument("--frame", default=None, help="also print swept bodies in this body's local frame")
+    ap.add_argument("--usd-bboxes", nargs="*", default=[], help="print local collision bboxes of these bodies")
     a = ap.parse_args(argv)
     from cove.envs.isaac import hard_exit, launch_app
 
@@ -60,7 +62,34 @@ def main(argv=None) -> int:
                 scene.update(0.005)
             print(f"--- {a.sweep[0]} target {v:.3f} actual {d.joint_pos[0, j].cpu().numpy()}")
             for k in sel:
-                print(f"   {r.body_names[k]:36s} {np.round(d.body_pos_w[0, k].cpu().numpy(), 4)}")
+                line = f"   {r.body_names[k]:36s} {np.round(d.body_pos_w[0, k].cpu().numpy(), 4)}"
+                if a.frame:
+                    from isaaclab.utils.math import subtract_frame_transforms
+                    f = r.find_bodies(a.frame)[0][0]
+                    pl, ql = subtract_frame_transforms(d.body_pos_w[:, f], d.body_quat_w[:, f], d.body_pos_w[:, k],
+                                                       d.body_quat_w[:, k])
+                    line += f"  in {a.frame}: {np.round(pl[0].cpu().numpy(), 4)} q {np.round(ql[0].cpu().numpy(), 3)}"
+                print(line)
+    if a.usd_bboxes:
+        import omni.usd
+        from pxr import Usd, UsdGeom
+
+        stage = omni.usd.get_context().get_stage()
+        root = stage.GetPrimAtPath("/World/envs/env_0/Robot")
+        for b in a.usd_bboxes:
+            for prim in Usd.PrimRange(root):
+                if prim.GetName() == b:
+                    cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default", "proxy", "render", "guide"])
+                    for ch in Usd.PrimRange(prim):
+                        if ch.IsA(UsdGeom.Gprim):
+                            m = UsdGeom.Xformable(ch).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+                            pm = UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+                            rel = m * pm.GetInverse()
+                            bb = cache.ComputeUntransformedBound(ch).ComputeAlignedRange()
+                            lo, hi = rel.Transform(bb.GetMin()), rel.Transform(bb.GetMax())
+                            print(f"BBOX {b} child {ch.GetPath().pathString[-60:]} purpose "
+                                  f"{UsdGeom.Imageable(ch).ComputePurpose()} lo {np.round(list(lo), 4)} hi {np.round(list(hi), 4)}")
+                    break
     sys.stdout.flush()
     hard_exit(0)
     return 0
