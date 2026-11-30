@@ -270,7 +270,7 @@ class IsaacSim:
         self._tcp_off = torch.tensor(rs.tcp_offset if rs else FRANKA_TCP_OFFSET, device=dev).repeat(B, 1)
         if rs is not None:
             self._tcp_rot = torch.tensor(rs.tcp_quat, device=dev, dtype=torch.float32).repeat(B, 1)
-            self._pad_idx = [self.robot.find_bodies(n)[0][0] for n in rs.pad_bodies]
+            self._pad_idx = [self.robot.find_bodies(n)[0][0] for n in rs.pad_bodies] if rs.pad_bodies[0] else []
             self._w_prev = torch.full((B,), GRIPPER_MAX_WIDTH, device=dev)
             assert len(rs.drive_signs) == len(self._fin_ids), (rs.drive_signs, fin_ids)
             self._drive_signs = torch.tensor(rs.drive_signs, device=dev, dtype=torch.float32)[None]
@@ -395,6 +395,9 @@ class IsaacSim:
         to the Franka's range [0, GRIPPER_MAX_WIDTH]."""
         if self.rspec is None:
             return self.robot.data.joint_pos[:, self._fin_ids_t].sum(-1)
+        if not self.rspec.pad_bodies[0]:  # prismatic fingers: opening = sum of the finger joints (as the Franka)
+            w = self.robot.data.joint_pos[:, self._fin_ids_t].sum(-1)
+            return (w * self.rspec.width_scale).clamp(0.0, GRIPPER_MAX_WIDTH)
         from isaaclab.utils.math import quat_apply, quat_mul
 
         d = self.robot.data

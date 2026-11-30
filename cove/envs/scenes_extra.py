@@ -80,7 +80,7 @@ def _p(x: float, y: float, h: float) -> tuple[float, float, float]:
 PANTRY = StyledSceneConfig(
     name="pantry",
     env_id="env2",
-    robot="ur10e_2f85",
+    robot="openarm",  # boss 2026-11-30: OpenArm unimanual (UR10e + Robotiq 2F-85 dropped, cove/envs/robots.py)
     table_z=PANTRY_Z,
     counter_center_xy=(0.56, 0.0),
     counter_size_xy=(0.80, 1.10),

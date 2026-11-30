@@ -35,7 +35,7 @@ class RobotSpec:
     tcp_quat: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)  # hand -> Franka-convention TCP frame (wxyz)
     # gripper opening: measured from two pad-carrying bodies along the TCP y axis:
     #   width = width_c - (y_left - y_right)   (y in the TCP frame, metres)
-    pad_bodies: tuple[str, str] = ("", "")
+    pad_bodies: tuple[str, str] = ("", "")  # empty: opening = sum of the drive joints (prismatic fingers, Franka-like)
     width_c: float = 0.0
     # command map: (opening m, drive joint value) pairs, opening decreasing; linear interpolation between them
     cmd_table: tuple[tuple[float, float], ...] = ()
@@ -97,7 +97,37 @@ UR10E_2F85 = RobotSpec(
     base_pos=(-0.30, 0.0, 0.0),  # -0.10 folded the arm so tightly that a finger pressed on the forearm (box 2)
 )
 
-ROBOTS: dict[str, RobotSpec] = {r.name: r for r in (UR10E_2F85,)}
+# DEAD END (kept for the record; boss 2026-11-30: dropped, no kinematic/joint-write gripper). Measured on box 2 with the
+# arm commanded to hold still while the 2F-85 closes in free air: asset gripper gains -> finger_joint stops at 0.16 rad
+# (of 0.80); finger_joint drive 400/effort 50 -> wrist_2 turned ~2 rad and the TCP thrown ~45 cm in 1 s; all six
+# linkage joints driven with the gear-assembly sign map (gains 10-200) -> stall at ~0.39 rad and 2-45 cm TCP drift;
+# gear-assembly gains, finger_joint only -> stall at 0.40 rad, wrist_2 +0.08 rad, TCP drift 2.2 cm. The mimic / loop
+# joints lag the drive (right side 0.50 vs left 0.61 rad) and push the wrist. Privileged grasp(can) 0/16.
+
+# OpenArm unimanual (isaaclab_assets OPENARM_UNI_HIGH_PD_CFG: high-PD arm, gravity off, as for differential IK;
+# Isaac Lab ships a lift task for it). Measured on box 2: openarm_hand frame z = approach, y = closing axis (Franka
+# convention); two prismatic fingers 0..0.044 m each, the finger links' inner faces sit 0.8 mm inside the joint value
+# (opening = q1 + q2 - 0.0016 m ~ q1 + q2, max 0.088 m); the finger collision meshes span z 0.011..0.0955 m in the
+# hand frame -> TCP 0.075 m (lower part of the pads, 2 cm above the tips), palm 0.064 m above the TCP.
+OPENARM = RobotSpec(
+    name="openarm",
+    asset="isaaclab_assets.robots.openarm:OPENARM_UNI_HIGH_PD_CFG",
+    arm_joints="openarm_joint[1-7]",
+    drive_joints="openarm_finger_joint1|openarm_finger_joint2",
+    drive_signs=(1.0, 1.0),
+    hand_body="openarm_hand",
+    tcp_offset=(0.0, 0.0, 0.075),
+    cmd_table=((0.088, 0.044), (0.0, 0.0)),  # opening -> per-finger joint value
+    grip_squeeze=0.01,
+    max_opening=0.088,
+    finger_depth=0.05,
+    seed_joint_pos={"openarm_joint1": 0.0, "openarm_joint2": 0.0, "openarm_joint3": 0.0, "openarm_joint4": 1.6,
+                    "openarm_joint5": 0.0, "openarm_joint6": 0.0, "openarm_joint7": 0.0},
+    base_pos=(0.0, 0.0, 0.0),
+    actuator_overrides={},
+)
+
+ROBOTS: dict[str, RobotSpec] = {r.name: r for r in (UR10E_2F85, OPENARM)}
 
 
 def get_robot(name: str | None) -> RobotSpec | None:
