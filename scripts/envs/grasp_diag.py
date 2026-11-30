@@ -10,6 +10,25 @@ import sys
 import numpy as np
 
 
+def _shots(sim, st, j, out, tag):
+    from pathlib import Path
+
+    from PIL import Image
+
+    from cove.envs.isaac_scene import look_at_quat_world
+
+    B = sim.num_envs
+    tgt = st.obj_pos[1, j]
+    ims = []
+    for off in ((0.0, -0.35, 0.05), (0.35, 0.0, 0.05)):
+        eye = tgt + np.asarray(off)
+        q = look_at_quat_world(eye, tgt)
+        sim.set_camera_local_poses("left", np.tile(eye, (B, 1)), np.tile(q, (B, 1)), np.arange(B))
+        ims.append(sim.render().head_left[1])
+    Path(out).mkdir(parents=True, exist_ok=True)
+    Image.fromarray(np.concatenate(ims, 1)).save(f"{out}/{tag}.png")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--env", required=True)
@@ -20,6 +39,7 @@ def main(argv=None) -> int:
     ap.add_argument("--every", type=int, default=10)
     ap.add_argument("--seed", type=int, default=11600000)
     ap.add_argument("--then", default=None, help="second skill after the first (e.g. lift)")
+    ap.add_argument("--shots", default=None, help="dir: save close-up side/front frames of env 1 every --every steps")
     a = ap.parse_args(argv)
     from cove.core.predicates import check_batch, format_template
     from cove.data.cli import load_library
@@ -30,7 +50,12 @@ def main(argv=None) -> int:
     dc = load_config(f"configs/{a.env}/data.yaml")
     sc = get_scene(dc.collect.scene)
     B = a.n + 1
-    sim = IsaacSim(sc, num_envs=B, cfg=IsaacSimCfg(cameras=False))
+    if a.shots:
+        from cove.data.backends import make_sim
+
+        sim = make_sim("isaac", B, sc.name, render_hw=(384, 384))
+    else:
+        sim = IsaacSim(sc, num_envs=B, cfg=IsaacSimCfg(cameras=False))
     print("home residual", sim.home_calib_residual, flush=True)
     lib = load_library(dc.library, True)
     info = sim.scene_info()
@@ -49,6 +74,8 @@ def main(argv=None) -> int:
             if t % a.every == 0:
                 ok = check_batch(done, st, info)
                 ph = sk.phase(ids)
+                if a.shots:
+                    _shots(sim, st, j, a.shots, f"{name}_t{t:03d}")
                 for r, e in enumerate(ids):
                     lat = bool(sim._latch[e]) if hasattr(sim, "_latch") else None
                     print(f"{name} t{t:3d} e{e} ph{ph[r]:3d} ee {np.round(st.ee_pos[e] - [0, 0, sc.table_z], 3)} "
