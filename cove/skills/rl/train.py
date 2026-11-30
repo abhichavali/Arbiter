@@ -68,14 +68,14 @@ class GpuLedger:
         return dh
 
 
-def make_sim(backend: str, num_envs: int, device: str, seed: int):
+def make_sim(backend: str, num_envs: int, device: str, seed: int, scene: str = "counter"):
     if backend == "mock":
         from cove.envs.mock import MockSim, RenderConfig
         return MockSim(num_envs, render_cfg=RenderConfig(32, 32, randomize=False), seeds=range(seed, seed + num_envs))
     from cove.envs.isaac import IsaacSim, IsaacSimCfg  # remote only (lazy)
     from cove.envs.scenes import get_scene
     cfg = IsaacSimCfg(device=device, randomize_render=False, enhanced_determinism=False)
-    return IsaacSim(get_scene("counter"), num_envs=num_envs, cfg=cfg, cameras=False)  # RL never renders
+    return IsaacSim(get_scene(scene), num_envs=num_envs, cfg=cfg, cameras=False)  # RL never renders
 
 
 def parse(argv=None) -> argparse.Namespace:
@@ -103,6 +103,11 @@ def parse(argv=None) -> argparse.Namespace:
     ap.add_argument("--hidden", default=None, help="e.g. 256,256,128")
     ap.add_argument("--max_restores_per_step", type=int, default=None)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--scene", default="counter", help="cove.envs.scenes name (env 3: kitchen)")
+    ap.add_argument("--teacher_library", default=None,
+                    help="module:function SkillLibrary for start-state prefixes (default: the level's library)")
+    ap.add_argument("--robust", choices=["off", "recipe_env3"], default="off",
+                    help="recipe-wide robustness (docs/SKILL_RL_RECIPE_ENV3.md); also evaluates nominal+perturbed")
     ap.add_argument("--gpus", type=float, default=1.0)
     ap.add_argument("--max_hours", type=float, default=None, help="override budget.yaml max_hours_per_run")
     ap.add_argument("--checkpoint_minutes", type=float, default=None)
@@ -144,8 +149,16 @@ def main(argv=None) -> dict[str, Any]:
             lp.parts[0] == "runs" else ROOT / lp
     ledger = GpuLedger(lp, f"rl:{name}", a.gpus if dev != "cpu" else 0.0, smoke)
 
-    sim = make_sim(a.backend, N, dev, a.seed)
-    if a.level == "mid":
+    sim = make_sim(a.backend, N, dev, a.seed, a.scene)
+    from cove.skills.rl.env import RobustConfig
+
+    robust = RobustConfig.recipe_env3() if a.robust == "recipe_env3" else RobustConfig()
+    if a.teacher_library:
+        from cove.data.cli import load_library
+
+        teacher_lib = load_library(a.teacher_library, True)
+        case_table = RL_CASES
+    elif a.level == "mid":
         teacher_lib = default_library(True)
         case_table = RL_CASES
     else:
@@ -187,7 +200,8 @@ def main(argv=None) -> dict[str, Any]:
     bank_s = time.time() - t0
     spec = ObsSpec.from_scene(sim.scene_info(), skills)
     env = SkillRLEnv(sim, cards, bank, spec, device=dev, history=H, seed=a.seed,
-                     max_restores_per_step=a.max_restores_per_step, specs={s: specs[s] for s in skills})
+                     max_restores_per_step=a.max_restores_per_step, specs={s: specs[s] for s in skills},
+                     robust=robust)
     pcfg = PPOConfig(rollout_steps=T, hidden=hidden)
     ac = ActorCritic(spec.dim, spec.dim, hidden)
     ppo = PPO(ac, pcfg, dev)
@@ -300,6 +314,17 @@ def main(argv=None) -> dict[str, Any]:
                                     max_restores_per_step=a.max_restores_per_step,
                                     specs={s: specs[s] for s in skills})
                 ev = evaluate_student(ev_env, student, n_ev)
+                if a.robust != "off":  # same held-out bank, perturbed condition (pushes, bumps, delay jitter)
+                    ev_p = SkillRLEnv(sim, cards, ev_bank, spec, device=dev, history=H, seed=a.seed + 2,
+                                      max_restores_per_step=a.max_restores_per_step,
+                                      specs={s: specs[s] for s in skills}, robust=robust)
+                    evp = evaluate_student(ev_p, student, n_ev)
+                    ev = {"nominal": ev, "perturbed": evp, "tiers": {}}
+                    for sk in skills:  # fixed bars (docs/SKILL_RL_RECIPE_ENV3.md)
+                        nom = ev["nominal"]["success"].get(sk, float("nan"))
+                        per = evp["success"].get(sk, float("nan"))
+                        ev["tiers"][sk] = {"nominal": nom, "perturbed": per, "pass": bool(per >= 0.60),
+                                           "robust": bool(per >= 0.80 and nom >= 0.90)}
             ev["seconds"] = time.time() - t_ev
             ledger.tick("eval", skills=list(skills), backend=a.backend, num_envs=N)
             (out / "eval.json").write_text(json.dumps(ev, indent=1))

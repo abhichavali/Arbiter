@@ -214,7 +214,7 @@ class _LLMAuthor:
             for d in data["skills"][:n]:
                 try:
                     spec, notes = draft_from_json(d, self.level, prov)
-                except (KeyError, TypeError, ValueError) as e:
+                except (KeyError, TypeError, ValueError, AttributeError) as e:  # off-schema -> rejected, logged
                     probs.append(f"- {d.get('name', '?') if isinstance(d, dict) else '?'}: malformed ({type(e).__name__}: {e})")
                     rec["drafts"].append({"name": d.get("name") if isinstance(d, dict) else None, "parse_error": str(e)})
                     continue
