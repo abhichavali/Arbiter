@@ -397,7 +397,7 @@ class IsaacSim:
         q = quat_mul(d.body_quat_w[:, self._hand_idx], self._tcp_rot)
         yax = quat_apply(q, self._torch.tensor([0.0, 1.0, 0.0], device=self.device).repeat(self.num_envs, 1))
         sep = ((d.body_pos_w[:, self._pad_idx[0]] - d.body_pos_w[:, self._pad_idx[1]]) * yax).sum(-1)
-        return (self.rspec.width_c - sep).clamp(0.0, GRIPPER_MAX_WIDTH)
+        return ((self.rspec.width_c - sep) * self.rspec.width_scale).clamp(0.0, GRIPPER_MAX_WIDTH)
 
     def _jacobian_b(self, hand_quat_b):
         """Arm jacobian of the TCP in the root frame, (B, 6, 7)."""
@@ -462,7 +462,7 @@ class IsaacSim:
         else:
             from cove.envs.robots import width_to_cmd
 
-            q[:, self._fin_ids] = float(width_to_cmd(self.rspec, GRIPPER_MAX_WIDTH))
+            q[:, self._fin_ids] = float(width_to_cmd(self.rspec, GRIPPER_MAX_WIDTH / self.rspec.width_scale))
             self._w_prev[tids] = GRIPPER_MAX_WIDTH
         root = self.robot.data.default_root_state[tids].clone()
         root[:, :3] += self._origins[tids]
@@ -524,7 +524,7 @@ class IsaacSim:
         else:
             from cove.envs.robots import width_to_cmd
 
-            fin = width_to_cmd(self.rspec, grip)[:, None].repeat(1, len(self._fin_ids))
+            fin = width_to_cmd(self.rspec, grip / self.rspec.width_scale)[:, None].repeat(1, len(self._fin_ids))
         if self._kin_left.any():
             self._animate_kinematic()
 

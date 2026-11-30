@@ -739,6 +739,10 @@ def _robot_cfg(rspec: Any, tz: float):
     ap = robot.spawn.articulation_props
     if rspec.fix_root and ap is not None:
         robot.spawn.articulation_props = ap.replace(fix_root_link=True)
+    if rspec.actuator_overrides:
+        robot.actuators = dict(robot.actuators)
+        for k, kw in rspec.actuator_overrides.items():
+            robot.actuators[k] = robot.actuators[k].replace(**kw)
     if rspec.disable_gravity is not None and robot.spawn.rigid_props is not None:
         robot.spawn.rigid_props = robot.spawn.rigid_props.replace(disable_gravity=rspec.disable_gravity)
     return robot

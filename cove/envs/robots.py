@@ -8,9 +8,10 @@ Interface kept identical to the Franka (cove/core/types.py, cove/envs/isaac.py):
   gripper OPENING target (a6 + 1) / 2 * 0.08 m, i.e. the Franka's 0..8 cm;
 - ``ee_pos`` = TCP (point between the finger pads), ``ee_quat`` = a TCP frame with the Franka hand's convention
   (z = approach direction, y = finger-closing axis), so ``EE_DOWN`` = (0, 1, 0, 0) points the gripper down;
-- ``gripper_width`` = measured opening between the pads in metres, clipped to the Franka's range [0, 0.08]
-  (the robot can open wider; the action never asks for more than 0.08), so the proprioception text
-  ("w<cm>") has the same units and range on every robot;
+- ``gripper_width`` = measured opening between the pads, NORMALISED to the Franka's range: reported = measured *
+  0.08 / max_opening (UR10e + 2F-85: 0.08 / 0.087), so fully open reads 8.0 cm and closed 0 on every robot; the action's
+  width target is mapped the same way (target_physical = target * max_opening / 0.08). The proprioception text
+  ("w<cm>") therefore has the same range on every robot; widths in cm are Franka-equivalent, not physical;
 - ``joint_pos`` = the arm joints followed by two pseudo finger columns (width / 2 each), so ``joint_pos[-2:].sum()``
   is the width as on the Franka (9 columns there; 6 + 2 = 8 on the UR10e).
 """
@@ -39,6 +40,13 @@ class RobotSpec:
     base_pos: tuple[float, float, float] = (0.0, 0.0, 0.0)  # added to (0, 0, table_z)
     fix_root: bool = True
     disable_gravity: bool | None = None  # None: as the asset says
+    max_opening: float = 0.08  # physical full opening (m); reported/commanded widths are scaled by 0.08 / this
+    actuator_overrides: dict = field(default_factory=dict)  # actuator group -> {field: value} (ImplicitActuatorCfg)
+
+    @property
+    def width_scale(self) -> float:
+        """Franka-equivalent width per physical metre."""
+        return 0.08 / self.max_opening
 
 
 # UR10e + Robotiq 2F-85 (isaaclab_assets UR10e_ROBOTIQ_2F_85_CFG; asset used by Isaac Lab's gear-assembly task).
@@ -59,6 +67,11 @@ UR10E_2F85 = RobotSpec(
     cmd_table=((0.087, 0.0), (0.0722, 0.16), (0.0560, 0.32), (0.0384, 0.48), (0.0204, 0.64), (0.0022, 0.80),
                (0.0, 0.8203)),
     grip_squeeze=0.04,
+    max_opening=0.087,
+    # the asset's drive (stiffness 11.25, velocity limit 1 rad/s) closed 8 mm in 0.4 s on box 2 and the latch took
+    # that slow closing for contact; a Robotiq 2F-85 closes at up to 150 mm/s and grips with 20-235 N
+    actuator_overrides={"gripper_drive": {"stiffness": 200.0, "damping": 6.0, "velocity_limit_sim": 4.0,
+                                          "effort_limit_sim": 20.0}},
     seed_joint_pos={"shoulder_pan_joint": 0.0, "shoulder_lift_joint": -1.9, "elbow_joint": 1.9,
                     "wrist_1_joint": -1.5708, "wrist_2_joint": -1.5708, "wrist_3_joint": 0.0},
     base_pos=(-0.10, 0.0, 0.0),
