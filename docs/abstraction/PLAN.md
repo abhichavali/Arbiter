@@ -41,3 +41,20 @@ any validation outcome:
 Applies to configs/abstraction/{data,data_baseline_scoring,eval}_fine.yaml only; coarse and mid are unchanged.
 Coarse extra greedy variant (also stated before running): greedy horizon_steps scaled by the coarse/mid mean chunk
 ratio 63.0 / 13.7 = 4.6 -> 60 x 4.6 = 276 steps, val60 only, reported next to the standard greedy60.
+
+## STOPPED (user decision, 2026-11-30 ~17:40 UTC: "Stop the abstraction queue stuff")
+The queue was killed by the boss during the fine greedy60 rerun. Results run so far (crossed val60, sonnet_stage,
+baseline-scoring branch servers; files in remote_backup/runs/eval/abs/, logs in remote_backup/logs/abs/):
+
+| Level | Oracle (first 20 val episodes) | Greedy (60) |
+|---|---|---|
+| coarse | 17/20 (excl. tip 14/16) | 21/60 (excl. tip 18/48; shelf 0/15, plate 0/15) |
+| fine, round-two scoring | 5/20 (excl. tip 4/16) | 0/60 |
+| fine, level-matched scoring (noop_steps 1, oracle follow-up 143) | 1/20 (excl. tip 1/16; deadline-fired 12) | INCOMPLETE: killed mid-run, no result file, 0 episodes written |
+| mid (round two, reference) | 15/20; 34/40 over two blocks | 30/60 |
+
+Level skill stats (Isaac, round-two code): remote_backup/runs/eval/abs/level_stats_r2code.json.
+Never run: any collection, branching, labelling or training at coarse / fine / mixed; the coarse val60 Arbiter; the
+coarse greedy60 with horizon 276; the mixed library (only code + tests exist); the alternative mixed K rule; the
+co-design round (no OpenRouter spend). Anthropic spend for the job (stage judge): 2,362 calls, $3.29
+(/workspace/cove_abs/runs/api_ledger.jsonl).
