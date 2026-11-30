@@ -202,7 +202,28 @@ GALBOT = RobotSpec(
     nullspace_gain=0.05,
 )
 
-ROBOTS: dict[str, RobotSpec] = {r.name: r for r in (UR10E_2F85, OPENARM, JACO2, GALBOT)}
+# Fourier GR1T2 (6-dof dexterous hands), REACH PROBE ONLY so far: pinned base, right arm (7 joints), hand frame
+# right_hand_pitch_link (fingers along -z at the zero pose, arm hanging); TCP = palm centre ~0.10 m below the wrist,
+# turned 180 deg about x so the skills' "down" points the fingers down. The finger synergy is a placeholder.
+GR1T2 = RobotSpec(
+    name="gr1t2",
+    asset="isaaclab_assets.robots.fourier:GR1T2_HIGH_PD_CFG",
+    arm_joints="right_shoulder_pitch_joint|right_shoulder_roll_joint|right_shoulder_yaw_joint|right_elbow_pitch_joint|"
+               "right_wrist_yaw_joint|right_wrist_roll_joint|right_wrist_pitch_joint",
+    drive_joints="R_index_proximal_joint|R_middle_proximal_joint",
+    drive_signs=(-1.0, -1.0),
+    hand_body="right_hand_pitch_link",
+    tcp_offset=(0.0, 0.0, -0.10),
+    tcp_quat=(0.0, 1.0, 0.0, 0.0),
+    cmd_table=((0.08, 0.0), (0.0, 0.78)),
+    max_opening=0.08,
+    finger_depth=0.06,
+    seed_joint_pos={"right_shoulder_pitch_joint": -0.6, "right_elbow_pitch_joint": -1.2},
+    base_pos=(-0.10, 0.20, -0.065),
+    nullspace_gain=0.05,
+)
+
+ROBOTS: dict[str, RobotSpec] = {r.name: r for r in (UR10E_2F85, OPENARM, JACO2, GALBOT, GR1T2)}
 
 
 def get_robot(name: str | None) -> RobotSpec | None:
