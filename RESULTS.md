@@ -17,6 +17,7 @@ Statuses: pass / not_run / fail_pending_sweep (tuning sweep on validation still 
 | kill_test | PASS | mean=0.1, ci95=[0.04, 0.165] | success diff >= 0.1 |  |
 | ece | PASS | choice=0.03, on_track=0.066, goal_reached=0.017, no_option=0.064 | < 0.1 per question | MANUAL: v4b on merged_v3 val (917), after per-question temperatures fit on the same rows (in-sample) [source remote_backup/runs/arbiter_meta/lora_r16_v4b_proprio/val_metrics.json; DECISIONS #74] |
 | corrupted_frames | NOT_RUN | - | top-1 drop <= 0.1 | no result |
+| kill_test_round2 | PASS | mean=0.22, ci95=[0.145, 0.305] | diff >= 0.1 and CI excludes 0 (pre-declared C1) | MANUAL: round two, r2b vs greedy, crossed 4x5, seeds 2000400..2000599 (2,000-resample CI; primary 20,000-resample CI [+0.140, +0.300] from final_analysis_r2.py) [source runs/eval/test_r2_merged/disturbance_recovery__test_r2_r2b_vs_greedy.json; DECISIONS #100-#106] |
 
 ### Variants tried (validation split; the chosen variant is then run once on test)
 
@@ -224,6 +225,99 @@ above come from `runs/eval/test200_merged/disturbance_recovery__test200_v4b_vs_g
 all with code_md5 091f9b49...). Its gate CI [0.040, 0.165] uses 2,000 bootstrap resamples; the pre-declared
 primary analysis (10,000 resamples; `merge_paired.py` gives the same) is [+0.035, +0.165].
 
+## Round two (pre-declared crossed test, 2026-11-29/30)
+
+All numbers below are read from result files: test from `remote_backup/runs/eval/test_r2/` via
+`remote_backup/runs/eval/test_r2/final_analysis_r2.py` (20,000-resample paired bootstrap), validation from
+`remote_backup/runs/eval/r2_val60/`. Pre-declaration: `remote_backup/runs/eval/test_r2/PREDECLARED_ROUND2.json`
+(selection addendum written before any round-two test episode). DECISIONS #100-#106 have the narrative.
+
+### Design and what changed vs round one
+
+- Same scene, mid skill level, noisy-state scripted skills, Sonnet stage judge (sonnet_stage, 512 px, 65-step
+  latency), fixed 4-step action delay, Switcher with done_keeps_current and no escalate-by-argmax.
+- Skills fixed before data: belief margin gw+0.002 in `_init_belief`; `upright` offered only for mugs;
+  mug_on_plate stage 1 = holding(mug_0) & ~tipped(mug_0); `upright` TRAINED (round one held it out: 0 training
+  rows), `push_to` still held out (card-only).
+- Crossed design: 4 tasks x 5 disturbance kinds = 20 cells, balanced in every block of 20 (round one had each task
+  paired with one kind, #64).
+- Labels: v2 recipe (follow-up 250, escalate_q .05, retreat_q .03, goal_pos_extra_examples 3) with 3 rollouts.
+  Baselines score options with escalate/retreat from their rollouts (round-one baseline definition,
+  `configs/round2/data_baseline_scoring.yaml`).
+- Code pin: code_md5_v2 2184933c5c7740f5afbfef564b69dc40, code_md5 d5a69f3f885683198300e962103eb15d (round2 tree
+  55ea33b); every test result file carries both.
+- **Round-one and round-two numbers are not comparable cell for cell** (different library, labels and design).
+
+### Validation (60 crossed val episodes, 3 per cell; selection set)
+
+| Method | val60 | Training data |
+|---|---|---|
+| greedy foresight (PRIVILEGED) | 30/60 | - |
+| oracle (PRIVILEGED), first 40 episodes | 34/40 | - |
+| r2a (v4b recipe: images + proprioception) | 46/60 | batch 1: 7,479 rows (192 crossed episodes, 250/3) |
+| r2b (same recipe) | **49/60** | 31,509 rows: batch 1 7,479 + batch 2 14,971 (288 train episodes) + DAgger under r2a 9,059 (96 episodes) |
+| r2a + lack-of-progress trigger K=3, M=10 | 50/60 | descriptive only, not a test candidate |
+| r2a + lack-of-progress trigger K=5, M=20 | 48/60 | descriptive only, not a test candidate |
+
+Selection (pre-declared rule): r2b, plain Switcher; go because 49 >= 29 (greedy 30 - 1).
+
+### Test headline (n=200, seeds 2000400..2000599)
+
+| Arm | Success |
+|---|---|
+| Arbiter r2b (images + proprioception) | 159/200 = 0.795 |
+| greedy foresight (PRIVILEGED), fresh run | 115/200 = 0.575 |
+| paired difference | **+0.220 [+0.140, +0.300]**; Arbiter-only 60, greedy-only 16 |
+
+C1 superiority (diff >= +0.10 and CI excludes 0): PASS. C2 non-inferiority (lower bound > -0.07): PASS.
+
+Per block (Arbiter / greedy, of 40): 400: 32/23; 440: 31/20; 480: 33/24; 520: 32/24; 560: 31/24.
+
+Per task (n=50): shelf 45 vs 29 (+0.320 [+0.160, +0.480]); plate 32 vs 10 (+0.440 [+0.280, +0.600]);
+bin 35 vs 36 (-0.020 [-0.180, +0.160]); stack 47 vs 40 (+0.140 [+0.040, +0.260]).
+
+Per disturbance kind (Arbiter episode's recorded kind): ee_bump 34 vs 20 of 40 (+0.350 [+0.175, +0.525]);
+move_target 36 vs 27 of 40 (+0.225 [+0.050, +0.400]); push 33 vs 22 of 40 (+0.275 [+0.100, +0.450]);
+slip 32 vs 26 of 39 (+0.154 [-0.026, +0.333]); tip 23 vs 20 of 40 (+0.075 [-0.100, +0.250]); none 1 vs 0 of 1.
+
+Cells (Arbiter / greedy, of 10):
+
+| Task | slip | push | tip | move_target | ee_bump |
+|---|---|---|---|---|---|
+| block_to_shelf | 7/7 | 7/4 | 10/5 | 10/7 | 10/6 |
+| mug_on_plate | 8/3 | 8/1 | 1/0 | 8/5 | 7/1 |
+| put_mug_in_bin | 7/6 | 9/9 | 3/8 | 9/6 | 7/7 |
+| stack_blocks | 10/10 | 9/8 | 9/7 | 9/9 | 10/6 |
+
+Descriptive secondaries (pre-declared as descriptive): excluding tip (n=160) 136 vs 95, +0.256 [+0.169, +0.344];
+excluding episodes whose disturbance fired at its deadline without its condition in either arm (Arbiter 6,
+greedy 3; n=192) 155 vs 110, +0.234 [+0.156, +0.312]. Stage-judge API cost: Arbiter arm $2.14, greedy arm $2.74.
+
+### Caveats (round two)
+
+1. Box stops and reruns: box 1 was stopped twice for lack of credit during the test. In blocks 440 and 560 the
+   Arbiter arm had completed on its first attempt and was kept; only the greedy arm was rerun, once each, from
+   scratch on the same seeds. This deviates from the declared whole-block rule (both arms rerun). The partial
+   greedy attempts are kept as `greedy_off440_FAILED1` and `greedy_off560_FAILED1`.
+2. r2b's training was interrupted by a reboot (~14:52 UTC 11-29) and resumed from its step-3564 checkpoint.
+3. Selection optimism: r2b was chosen among r2a and r2b on the same val60 episodes. Its val60 gap over greedy was
+   +0.317 (49 vs 30); the test gap is +0.220.
+4. Greedy foresight is a privileged simulator-lookahead baseline; the Arbiter's input is images + the robot's
+   own proprioception (finger width + TCP history as text, #58), never object state.
+5. Simulation, one scene, scripted skills.
+6. Tip cells are skill-limited: plate+tip 1 vs 0, and bin+tip 3 vs 8 in greedy's favour. From the batch-1 labels,
+   upright on a lying mug at plate stage 0 succeeds in ~30% of rollouts and completes the task in ~10%.
+7. One Arbiter episode has no disturbance recorded: test-02000491-slip (block_to_shelf). Its slip waits for
+   holding(block_1) plus 38 steps. The privileged task level stays at 0 through the whole carry (place_in running
+   from step 252), so the hold condition never registered at an Arbiter tick. The task was completed at step 324
+   and the episode ended at step 336, before the slip's step-450 deadline. Greedy's paired episode got its slip
+   at step 224 and failed. This is the "kind none, n=1" row and the "slip n=39" above.
+8. r2a's 14 val60 failures all hit the 900-step limit in regrasp loops: regrasp is .789 of running ticks in
+   failures vs .451 in successes; in the mug episodes the mug was lying for most of the episode. The stage judge's
+   stage-1 recall in closed loop (greedy val60) is 29/114 = 25%, on every task.
+
+## Round one
+
 ### Kill test (pre-declared n=200, PREDECLARED_TEST200.json; DECISIONS #62, #82)
 
 Setting: Isaac counter scene, mid skill level, noisy-state scripted skills, every episode disturbed once,
@@ -294,6 +388,10 @@ Closed loop, 48 val episodes (val seeds offset 24..71), sonnet_stage; cells bin+
 | v4b | v3b + proprioception State line | **33/48** | 11/12/0/10 | .378 / .047 / .0657 |
 | greedy foresight | | 28/48 | 9/9/0/10 | |
 | oracle (PRIVILEGED), 24 eps, clean rerun | | 18/24 | 6/5/1/6 | |
+| round two: r2a | v4b recipe, round-two library + batch 1 (7,479 rows) | val60 46/60 (not val48) | crossed | val top-1 .381 |
+| round two: r2b | + batch 2 + DAgger under r2a (31,509 rows) | val60 49/60 | crossed | val top-1 .448 |
+| round two: r2a + lack-of-progress K=3 M=10 | Switcher variant, validation only | val60 50/60 | crossed | - |
+| round two: r2a + lack-of-progress K=5 M=20 | Switcher variant, validation only | val60 48/60 | crossed | - |
 
 - Paired on val48: v4b - greedy +0.104 [+0.000, +0.229]; v4b - v3b +0.312 [+0.167, +0.458]; v3b - v2 -0.188 [-0.354, -0.021].
 - The first oracle-24 run is VOID (skill code contaminated, #65; it also read 18/24). A v4b run with 0 episodes
