@@ -251,17 +251,27 @@ class IsaacSim:
             if self.spec.camera.wrist:
                 self.cams["wrist"] = self.scene["cam_wrist"]
 
-        arm_ids, _ = self.robot.find_joints("panda_joint[1-7]", preserve_order=True)
-        fin_ids, _ = self.robot.find_joints("panda_finger_joint.*", preserve_order=True)
+        from cove.envs.isaac_scene import StyledIsaacSceneSpec
+        from cove.envs.robots import get_robot
+
+        # envs 2/3 may use another robot (cove/envs/robots.py); None = the Franka, environment 1's code path
+        self.rspec = get_robot(getattr(self.spec, "robot", None)) if isinstance(self.spec, StyledIsaacSceneSpec) else None
+        rs = self.rspec
+        arm_ids, _ = self.robot.find_joints(rs.arm_joints if rs else "panda_joint[1-7]", preserve_order=True)
+        fin_ids, _ = self.robot.find_joints(rs.drive_joints if rs else "panda_finger_joint.*", preserve_order=True)
         self._arm_ids = list(arm_ids)
         self._fin_ids = list(fin_ids)
         self._arm_ids_t = torch.tensor(self._arm_ids, device=dev, dtype=torch.long)
         self._fin_ids_t = torch.tensor(self._fin_ids, device=dev, dtype=torch.long)
         self._jnt9_t = torch.tensor(self._arm_ids + self._fin_ids, device=dev, dtype=torch.long)
-        self._hand_idx = self.robot.find_bodies("panda_hand")[0][0]
+        self._hand_idx = self.robot.find_bodies(rs.hand_body if rs else "panda_hand")[0][0]
         self._jacobi_idx = self._hand_idx - 1 if self.robot.is_fixed_base else self._hand_idx
         self._jacobi_cols = self._arm_ids_t if self.robot.is_fixed_base else self._arm_ids_t + 6
-        self._tcp_off = torch.tensor(FRANKA_TCP_OFFSET, device=dev).repeat(B, 1)
+        self._tcp_off = torch.tensor(rs.tcp_offset if rs else FRANKA_TCP_OFFSET, device=dev).repeat(B, 1)
+        if rs is not None:
+            self._tcp_rot = torch.tensor(rs.tcp_quat, device=dev, dtype=torch.float32).repeat(B, 1)
+            self._pad_idx = [self.robot.find_bodies(n)[0][0] for n in rs.pad_bodies]
+            self._w_prev = torch.full((B,), GRIPPER_MAX_WIDTH, device=dev)
         self._ik = DifferentialIKController(
             DifferentialIKControllerCfg(command_type="pose", use_relative_mode=True, ik_method="dls",
                                         ik_params={"lambda_val": self.cfg.ik_lambda}),
@@ -369,8 +379,25 @@ class IsaacSim:
         d = self.robot.data
         hand_pos_b, hand_quat_b = subtract_frame_transforms(
             d.root_pos_w, d.root_quat_w, d.body_pos_w[:, self._hand_idx], d.body_quat_w[:, self._hand_idx])
+        if self.rspec is not None:  # TCP frame = hand frame rotated into the Franka convention
+            tcp_pos_b, tcp_quat_b = combine_frame_transforms(hand_pos_b, hand_quat_b, self._tcp_off, self._tcp_rot)
+            return tcp_pos_b, tcp_quat_b, hand_quat_b
         tcp_pos_b, tcp_quat_b = combine_frame_transforms(hand_pos_b, hand_quat_b, self._tcp_off)
         return tcp_pos_b, tcp_quat_b, hand_quat_b
+
+    def _width_now(self):
+        """(B,) gripper opening in metres. Franka: sum of the two finger joints (environment 1, unchanged).
+        Other robots: pad-body separation along the TCP y axis (RobotSpec.width_c - (y_left - y_right)), clipped
+        to the Franka's range [0, GRIPPER_MAX_WIDTH]."""
+        if self.rspec is None:
+            return self.robot.data.joint_pos[:, self._fin_ids_t].sum(-1)
+        from isaaclab.utils.math import quat_apply, quat_mul
+
+        d = self.robot.data
+        q = quat_mul(d.body_quat_w[:, self._hand_idx], self._tcp_rot)
+        yax = quat_apply(q, self._torch.tensor([0.0, 1.0, 0.0], device=self.device).repeat(self.num_envs, 1))
+        sep = ((d.body_pos_w[:, self._pad_idx[0]] - d.body_pos_w[:, self._pad_idx[1]]) * yax).sum(-1)
+        return (self.rspec.width_c - sep).clamp(0.0, GRIPPER_MAX_WIDTH)
 
     def _jacobian_b(self, hand_quat_b):
         """Arm jacobian of the TCP in the root frame, (B, 6, 7)."""
@@ -430,7 +457,13 @@ class IsaacSim:
         self._latch[tids] = False
 
         self.scene.reset(tids)
-        q[:, self._fin_ids] = GRIPPER_MAX_WIDTH / 2
+        if self.rspec is None:
+            q[:, self._fin_ids] = GRIPPER_MAX_WIDTH / 2
+        else:
+            from cove.envs.robots import width_to_cmd
+
+            q[:, self._fin_ids] = float(width_to_cmd(self.rspec, GRIPPER_MAX_WIDTH))
+            self._w_prev[tids] = GRIPPER_MAX_WIDTH
         root = self.robot.data.default_root_state[tids].clone()
         root[:, :3] += self._origins[tids]
         self.robot.write_root_pose_to_sim(root[:, :7], env_ids=tids)
@@ -470,17 +503,28 @@ class IsaacSim:
         grip = self._grip_t
         if (self._slip_steps > 0).any():  # slip disturbance: fingers forced slightly open (rare path)
             sl = self._t_ids(np.nonzero(self._slip_steps > 0)[0])
-            width_now = self.robot.data.joint_pos[:, self._fin_ids_t].sum(-1)
+            width_now = self._width_now()
             grip = grip.clone()
             grip[sl] = torch.maximum(grip[sl], width_now[sl] + 0.012)
         if self.cfg.grip_latch:
-            w = self.robot.data.joint_pos[:, self._fin_ids_t].sum(-1)
-            wv = self.robot.data.joint_vel[:, self._fin_ids_t].sum(-1)
+            if self.rspec is None:
+                w = self.robot.data.joint_pos[:, self._fin_ids_t].sum(-1)
+                wv = self.robot.data.joint_vel[:, self._fin_ids_t].sum(-1)
+            else:  # opening rate from the measured opening (m/s), same threshold as the Franka's joint-rate test
+                w = self._width_now()
+                wv = (w - self._w_prev) / self.control_dt
+                self._w_prev = w.clone()
+            squeeze = self.cfg.grip_squeeze if self.rspec is None else self.rspec.grip_squeeze
             blocked = (grip < w - 0.004) & (wv.abs() < 0.02) & (w > 0.003)
             self._latch |= blocked
             self._latch &= ~(grip > w + self.cfg.grip_release_margin) & (w > 0.002)
-            grip = torch.where(self._latch, (torch.minimum(grip, w) - self.cfg.grip_squeeze).clamp_min(0.0), grip)
-        fin = (0.5 * grip)[:, None].repeat(1, 2)
+            grip = torch.where(self._latch, (torch.minimum(grip, w) - squeeze).clamp_min(0.0), grip)
+        if self.rspec is None:
+            fin = (0.5 * grip)[:, None].repeat(1, 2)
+        else:
+            from cove.envs.robots import width_to_cmd
+
+            fin = width_to_cmd(self.rspec, grip)[:, None].repeat(1, len(self._fin_ids))
         if self._kin_left.any():
             self._animate_kinematic()
 
@@ -555,10 +599,20 @@ class IsaacSim:
         tcp_w = d.body_pos_w[:, self._hand_idx] + _quat_apply_t(hq, self._tcp_off)
         jp = d.joint_pos[:, self._jnt9_t]
         op = torch.stack([o.data.root_pos_w for o in self.objects], 1) - self._origins[:, None]
+        if self.rspec is not None:  # TCP frame (Franka convention), measured opening, arm joints + 2 pseudo fingers
+            from isaaclab.utils.math import quat_mul as _qm
+
+            w = self._width_now()
+            tcp_w = d.body_pos_w[:, self._hand_idx] + _quat_apply_t(hq, self._tcp_off)
+            jp = torch.cat([d.joint_pos[:, self._arm_ids_t], 0.5 * w[:, None], 0.5 * w[:, None]], -1)
+            hq = _qm(hq, self._tcp_rot)
+            gw = w
+        else:
+            gw = jp[:, 7:9].sum(-1)
         return {
             "ee_pos": tcp_w - self._origins,
             "ee_quat": hq.clone(),
-            "gripper_width": jp[:, 7:9].sum(-1),
+            "gripper_width": gw,
             "joint_pos": jp.clone(),
             "obj_pos": op,
             "obj_quat": torch.stack([o.data.root_quat_w for o in self.objects], 1),
@@ -634,6 +688,10 @@ class IsaacSim:
             "seed": np.asarray(self._seed[i]),
             "rng_calls": np.asarray(self._rng_calls[i]),
         }
+        if self.rspec is not None:  # robot-agnostic proprioception for scripts/remote/add_proprio.py (envs 2/3)
+            st2 = self.state_torch()
+            p["tcp_pos"] = st2["ee_pos"][i].detach().cpu().numpy().copy()
+            p["grip_width"] = np.asarray(float(st2["gripper_width"][i]))
         return Snapshot(backend="isaac", scene=self.spec.scene, payload=p, step=int(self._step[i]),
                         meta={"seed": int(self._seed[i]), "isaaclab": TARGET_ISAACLAB, "isaacsim": TARGET_ISAACSIM,
                               "physics_dt": self.cfg.physics_dt, "decimation": self.cfg.decimation,
@@ -735,6 +793,8 @@ class IsaacSim:
         self.scene.write_data_to_sim()
         self.sim.forward()
         self._needs_rerender = True
+        if self.rspec is not None:
+            self._w_prev[tids] = self._width_now()[tids]
 
     # ------------------------------------------------------------------ disturbances
     # Disturbances follow MockSim's semantics (cove/envs/mock.py ``_disturb_one``), implemented

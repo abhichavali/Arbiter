@@ -46,8 +46,11 @@ _READ: dict[Path, tuple[float, list[float]]] = {}
 def reading(p: Path) -> tuple[float, list[float]]:
     if p not in _READ:
         P = load_snapshot(p).payload
-        jp = np.asarray(P["joint_pos"], float)
-        _READ[p] = (float(jp[7:9].sum()), [round(float(x), 4) for x in franka_tcp(jp, P["robot_root_pose"])])
+        if "tcp_pos" in P and "grip_width" in P:  # envs 2/3 non-Franka robots: stored by the backend directly
+            _READ[p] = (float(P["grip_width"]), [round(float(x), 4) for x in np.asarray(P["tcp_pos"], float)])
+        else:
+            jp = np.asarray(P["joint_pos"], float)
+            _READ[p] = (float(jp[7:9].sum()), [round(float(x), 4) for x in franka_tcp(jp, P["robot_root_pose"])])
     return _READ[p]
 
 

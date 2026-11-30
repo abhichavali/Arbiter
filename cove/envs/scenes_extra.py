@@ -60,6 +60,7 @@ class SceneStyle:
 class StyledSceneConfig(SceneConfig):
     style: SceneStyle = field(default_factory=SceneStyle)
     env_id: str = ""  # "env2" | "env3"
+    robot: str = "franka"  # cove/envs/robots.py name (user 2026-11-30: envs 2/3 must NOT use the Franka)
 
 
 # ------------------------------------------------------------------------------------------------ helpers
@@ -79,6 +80,7 @@ def _p(x: float, y: float, h: float) -> tuple[float, float, float]:
 PANTRY = StyledSceneConfig(
     name="pantry",
     env_id="env2",
+    robot="ur10e_2f85",
     table_z=PANTRY_Z,
     counter_center_xy=(0.56, 0.0),
     counter_size_xy=(0.80, 1.10),

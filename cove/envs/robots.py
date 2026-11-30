@@ -1,0 +1,98 @@
+"""Non-Franka robots for environments 2/3 (branch envs), selected by the scene config's ``robot`` field.
+
+Environment 1 never reaches this module: a scene without ``robot`` (or ``robot == "franka"``) builds the Franka
+exactly as in round two (cove/envs/isaac.py keeps its original code path for it).
+
+Interface kept identical to the Franka (cove/core/types.py, cove/envs/isaac.py):
+- action: a[:3]*0.01 m and a[3:6]*0.05 rad TCP delta per 50 Hz control step (differential IK, DLS), a[6] -> absolute
+  gripper OPENING target (a6 + 1) / 2 * 0.08 m, i.e. the Franka's 0..8 cm;
+- ``ee_pos`` = TCP (point between the finger pads), ``ee_quat`` = a TCP frame with the Franka hand's convention
+  (z = approach direction, y = finger-closing axis), so ``EE_DOWN`` = (0, 1, 0, 0) points the gripper down;
+- ``gripper_width`` = measured opening between the pads in metres, clipped to the Franka's range [0, 0.08]
+  (the robot can open wider; the action never asks for more than 0.08), so the proprioception text
+  ("w<cm>") has the same units and range on every robot;
+- ``joint_pos`` = the arm joints followed by two pseudo finger columns (width / 2 each), so ``joint_pos[-2:].sum()``
+  is the width as on the Franka (9 columns there; 6 + 2 = 8 on the UR10e).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class RobotSpec:
+    name: str
+    asset: str  # "module:ATTR" of an isaaclab ArticulationCfg
+    arm_joints: str  # regex (preserve_order) of the arm joints the IK drives
+    drive_joints: str  # regex of the gripper joint(s) we command (others are passive / mimic)
+    hand_body: str  # body the TCP is rigidly attached to
+    tcp_offset: tuple[float, float, float]  # TCP in the hand-body frame (m)
+    tcp_quat: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)  # hand -> Franka-convention TCP frame (wxyz)
+    # gripper opening: measured from two pad-carrying bodies along the TCP y axis:
+    #   width = width_c - (y_left - y_right)   (y in the TCP frame, metres)
+    pad_bodies: tuple[str, str] = ("", "")
+    width_c: float = 0.0
+    # command map: (opening m, drive joint value) pairs, opening decreasing; linear interpolation between them
+    cmd_table: tuple[tuple[float, float], ...] = ()
+    grip_squeeze: float = 0.01  # latched-grasp squeeze below the measured opening (m), as IsaacSimCfg.grip_squeeze
+    seed_joint_pos: dict = field(default_factory=dict)  # IK seed for the home calibration (merged into the asset's)
+    base_pos: tuple[float, float, float] = (0.0, 0.0, 0.0)  # added to (0, 0, table_z)
+    fix_root: bool = True
+    disable_gravity: bool | None = None  # None: as the asset says
+
+
+# UR10e + Robotiq 2F-85 (isaaclab_assets UR10e_ROBOTIQ_2F_85_CFG; asset used by Isaac Lab's gear-assembly task).
+# Geometry measured on box 2 (scripts/envs/robot_probe.py, 2026-11-30): in base_link_0 (the Robotiq base) frame
+# z is the approach axis and y the closing axis (= Franka hand convention); the inner-finger links stay parallel
+# and their origins sit at y = +-s/2 with s = 0.0148 / 0.0310 / 0.0486 / 0.0666 / 0.0848 m at finger_joint =
+# 0.16 / 0.32 / 0.48 / 0.64 / 0.80 rad; the fingertip pad's inner face is 0.0435 m inside the link origin and the
+# pad centre is ~0.13 m along z from the link origin; so opening = 0.087 - s and the TCP is ~0.136 m along z.
+UR10E_2F85 = RobotSpec(
+    name="ur10e_2f85",
+    asset="isaaclab_assets.robots.universal_robots:UR10e_ROBOTIQ_2F_85_CFG",
+    arm_joints="shoulder_pan_joint|shoulder_lift_joint|elbow_joint|wrist_1_joint|wrist_2_joint|wrist_3_joint",
+    drive_joints="finger_joint",
+    hand_body="base_link_0",
+    tcp_offset=(0.0, 0.0, 0.136),
+    pad_bodies=("left_inner_finger", "right_inner_finger"),
+    width_c=0.087,
+    cmd_table=((0.087, 0.0), (0.0722, 0.16), (0.0560, 0.32), (0.0384, 0.48), (0.0204, 0.64), (0.0022, 0.80),
+               (0.0, 0.8203)),
+    grip_squeeze=0.04,
+    seed_joint_pos={"shoulder_pan_joint": 0.0, "shoulder_lift_joint": -1.9, "elbow_joint": 1.9,
+                    "wrist_1_joint": -1.5708, "wrist_2_joint": -1.5708, "wrist_3_joint": 0.0},
+    base_pos=(-0.10, 0.0, 0.0),
+)
+
+ROBOTS: dict[str, RobotSpec] = {r.name: r for r in (UR10E_2F85,)}
+
+
+def get_robot(name: str | None) -> RobotSpec | None:
+    """None for the Franka (environment 1's code path)."""
+    if name in (None, "", "franka"):
+        return None
+    return ROBOTS[name]
+
+
+def width_to_cmd(spec: RobotSpec, width):
+    """Opening target (m, array-like, torch or numpy) -> drive joint value by linear interpolation of cmd_table."""
+    tab = spec.cmd_table
+    ws = [w for w, _ in tab]
+    js = [j for _, j in tab]
+    try:
+        import torch
+
+        if isinstance(width, torch.Tensor):
+            w = width.clamp(min(ws), max(ws))
+            out = torch.full_like(w, js[-1])
+            for k in range(len(tab) - 1):
+                w0, w1, j0, j1 = ws[k], ws[k + 1], js[k], js[k + 1]
+                m = (w <= w0) & (w >= w1)
+                out = torch.where(m, j0 + (w0 - w) * (j1 - j0) / max(w0 - w1, 1e-9), out)
+            return out
+    except ImportError:  # pragma: no cover
+        pass
+    import numpy as np
+
+    w = np.clip(np.asarray(width, float), min(ws), max(ws))
+    return np.interp(-w, [-x for x in ws], js)

@@ -235,6 +235,7 @@ class StyledIsaacSceneSpec(IsaacSceneSpec):
     light_tint: tuple[float, float, float] = (1.0, 1.0, 1.0)
     decor: tuple[DecorSpec, ...] = ()
     env_id: str = ""
+    robot: str = "franka"  # cove.envs.robots name; "franka" = environment 1's robot
 
 
 # --------------------------------------------------------------------------
@@ -366,7 +367,7 @@ def _styled_spec(cfg: Any, style: Any, objs: list, table_z: float, rnd: Randomiz
         dome_color=t3(_get(style, "dome_color")) or (0.9, 0.9, 0.95),
         light_pos=t3(_get(style, "light_pos")),
         light_tint=t3(_get(style, "light_tint")) or (1.0, 1.0, 1.0),
-        decor=decor, env_id=str(_get(cfg, "env_id", default="")),
+        decor=decor, env_id=str(_get(cfg, "env_id", default="")), robot=str(_get(cfg, "robot", default="franka")),
         **kw,
     )
 
@@ -620,9 +621,15 @@ def build_scene_cfg(spec: IsaacSceneSpec, num_envs: int, env_spacing: float = 3.
     add("dome", AssetBaseCfg(prim_path="/World/DomeLight",
                              spawn=sim_utils.DomeLightCfg(intensity=spec.dome_intensity if styled else 800.0,
                                                           color=spec.dome_color if styled else (0.9, 0.9, 0.95))))
-    robot = FRANKA_PANDA_HIGH_PD_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
-    robot.init_state.pos = (0.0, 0.0, tz)
-    if finger_effort is not None:
+    from cove.envs.robots import get_robot
+
+    rspec = get_robot(getattr(spec, "robot", None)) if isinstance(spec, StyledIsaacSceneSpec) else None
+    if rspec is not None:  # envs 2/3 with a non-Franka robot (cove/envs/robots.py)
+        robot = _robot_cfg(rspec, tz)
+    else:
+        robot = FRANKA_PANDA_HIGH_PD_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
+        robot.init_state.pos = (0.0, 0.0, tz)
+    if finger_effort is not None and rspec is None:
         robot.actuators = dict(robot.actuators)
         robot.actuators["panda_hand"] = robot.actuators["panda_hand"].replace(effort_limit_sim=float(finger_effort))
     if solver_iters is not None or solver_vel_iters is not None:
@@ -658,7 +665,8 @@ def build_scene_cfg(spec: IsaacSceneSpec, num_envs: int, env_spacing: float = 3.
         prim_path="{ENV_REGEX_NS}/Pedestal",
         spawn=sim_utils.CuboidCfg(size=(0.25, 0.25, ped_h),
                                   visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.2, 0.2, 0.22))),
-        init_state=AssetBaseCfg.InitialStateCfg(pos=(-0.02, 0.0, gz + ped_h / 2.0)),
+        init_state=AssetBaseCfg.InitialStateCfg(pos=(-0.02, 0.0, gz + ped_h / 2.0) if rspec is None else
+                                                (rspec.base_pos[0] - 0.02, rspec.base_pos[1], gz + ped_h / 2.0)),
     ))
     if spec.backdrop:
         for k, (p, s) in enumerate(backdrop_parts(spec)):
@@ -717,6 +725,23 @@ def build_scene_cfg(spec: IsaacSceneSpec, num_envs: int, env_spacing: float = 3.
             width=cam.wrist_width, height=cam.wrist_height, update_period=0.0,
         ))
     return cfg
+
+
+def _robot_cfg(rspec: Any, tz: float):
+    """ArticulationCfg of a non-Franka robot (cove/envs/robots.RobotSpec) standing at the counter."""
+    import importlib
+
+    mod, attr = rspec.asset.split(":")
+    robot = getattr(importlib.import_module(mod), attr).replace(prim_path="{ENV_REGEX_NS}/Robot")
+    bx, by, bz = rspec.base_pos
+    robot.init_state.pos = (bx, by, tz + bz)
+    robot.init_state.joint_pos = {**robot.init_state.joint_pos, **rspec.seed_joint_pos}
+    ap = robot.spawn.articulation_props
+    if rspec.fix_root and ap is not None:
+        robot.spawn.articulation_props = ap.replace(fix_root_link=True)
+    if rspec.disable_gravity is not None and robot.spawn.rigid_props is not None:
+        robot.spawn.rigid_props = robot.spawn.rigid_props.replace(disable_gravity=rspec.disable_gravity)
+    return robot
 
 
 def _counter_material(sim_utils: Any, spec: "StyledIsaacSceneSpec"):
