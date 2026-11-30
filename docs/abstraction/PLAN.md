@@ -26,3 +26,18 @@ mean chunk duration in control steps from the round-two Isaac level stats (coars
 w_l = exp(-|ln(D_l / R)|); slots_l = max(2, round(15 * w_l / sum(w))), trimmed from the largest quota until the total
 is 15; each level contributes its first slots_l entries of the primary per-level list (plan tail, then recovery);
 then retreat + escalate. Non-privileged (judged stage only). Same data, same training recipe; val60 only.
+
+## Stated deviation (boss decision 2026-11-30, written BEFORE the fine ceiling rerun): level-matched scoring, FINE only
+Reason: the first fine ceilings (oracle20 5/20, greedy60 0/60) were dominated by the round-two no-op rule and short
+scoring horizons, not by the fine skills (fine scripted plans complete 1.00 in the Isaac level stats).
+Values fixed from the round-two Isaac level stats (remote_backup/runs/eval/abs/level_stats_r2code.json), not from
+any validation outcome:
+- label.noop_steps: 6 x (fine mean chunk 2.0 ticks / mid mean chunk 13.7 ticks) = 0.88 -> 1 step.
+- follow-up horizon, scaled by the ratio of a level's scripted-plan duration including the per-chunk decision
+  overhead (4-step action delay per chunk): mid 284 steps/episode + 2.8 chunks x 4 = 295; fine 286 + 16.6 x 4 = 352;
+  ratio 1.19. Oracle follow_up_horizon 120 -> 143; label/branch follow_up_horizon 250 -> 298.
+- Greedy foresight unchanged (horizon_steps 60, no follow-up); it is affected only through the no-op rule in the
+  branch server's scoring.
+Applies to configs/abstraction/{data,data_baseline_scoring,eval}_fine.yaml only; coarse and mid are unchanged.
+Coarse extra greedy variant (also stated before running): greedy horizon_steps scaled by the coarse/mid mean chunk
+ratio 63.0 / 13.7 = 4.6 -> 60 x 4.6 = 276 steps, val60 only, reported next to the standard greedy60.

@@ -61,7 +61,7 @@ methods:
   # kept unless an alternative wins by the margin (direct argmax restarted chunks: flapping 0.93 in mock).
   greedy_foresight: {kind: greedy_foresight, rollouts: 2, horizon_steps: 60, every_ticks: 2, switching: switcher}
   # oracle: label definition (chunk capped at 200 steps + 120-step greedy follow-up), 2 rollouts, re-plans at 1.4 Hz.
-  oracle:           {kind: oracle, rollouts: 2, horizon_steps: 200, follow_up_horizon: 120, every_ticks: 6}
+  oracle:           {kind: oracle, rollouts: 2, horizon_steps: 200, follow_up_horizon: 143, every_ticks: 6}  # fine: level-matched (PLAN.md)
   vlm_only_1hz:     {kind: vlm_only, chooser: auto, period_steps: 50}
   no_recovery:      {kind: arbiter, model: d3_lora, checkpoint: null, planner_mode: progress_only}
   random:           {kind: random}
