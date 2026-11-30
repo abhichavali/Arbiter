@@ -10,7 +10,7 @@ T=/workspace/cove_envs
 export PYTHONUNBUFFERED=1 PYTHONPATH=$T
 cd $T
 L=/workspace/logs/envs; O=/workspace/runs/envs/eval/$ENV; mkdir -p $L $O /workspace/data/$ENV
-PORT=$((6300 + ${ENV#env} * 10 + OFF / 20))
+PORT=${PORT:-$((6300 + ${ENV#env} * 10 + OFF / 20))}
 export COVE_DATA_CONFIG=configs/$ENV/data_baseline_scoring.yaml
 echo "branch server config $COVE_DATA_CONFIG: $($COVE_PY -c 'from cove.data.config import load_config; c=load_config(); print(c.collect.scene, "escalate_q", c.label.escalate_q, "retreat_q", c.label.retreat_q)')"
 echo "pin $ENV $($COVE_PY -c "from cove.eval.provenance import code_md5_env; print(code_md5_env('$ENV'))")"
