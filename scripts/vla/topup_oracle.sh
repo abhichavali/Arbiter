@@ -6,7 +6,7 @@ source /workspace/cove_env.sh >/dev/null
 TASK=$1; KIND=$2; N=$3; OFF=$4
 export PYTHONUNBUFFERED=1 PYTHONPATH=/workspace/cove_vla
 cd /workspace/cove_vla
-L=/workspace/logs/vla; O=/workspace/data/vla/demos_oracle
+L=/workspace/logs/vla; O=${TOPUP_OUT:-/workspace/data/vla_topup/demos_oracle}
 mkdir -p $L $O
 if ! grep -q "ready on" $L/topup_bs.log 2>/dev/null || ! pgrep -f "branch_server --port 6262" >/dev/null; then
   COVE_DATA_CONFIG=configs/round2/data_baseline_scoring.yaml $COVE_PY -m cove.eval.branch_server --port 6262 --num-envs 1024 > $L/topup_bs.log 2>&1 &
