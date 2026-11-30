@@ -23,13 +23,13 @@ def main(argv=None) -> int:
 
     from cove.envs.isaac import IsaacSim, IsaacSimCfg, hard_exit
     from cove.envs.scenes import get_scene
-    from isaaclab.utils.math import axis_angle_from_quat, quat_conjugate, quat_mul
-
     sc = get_scene(a.scene)
     grid = [(x, y, z) for z in a.z for x in a.xs for y in a.ys]
     B = len(grid) + 1
     sim = IsaacSim(sc, num_envs=B, cfg=IsaacSimCfg(cameras=False))
     print("home residual", sim.home_calib_residual, flush=True)
+    from isaaclab.utils.math import axis_angle_from_quat, quat_conjugate, quat_mul
+
     sim.reset([5] * B)
     tgt = torch.tensor([(0.0, 0.0, 0.3)] + [(x, y, z) for x, y, z in grid], device=sim.device)
     tgt[:, 2] += sc.table_z
