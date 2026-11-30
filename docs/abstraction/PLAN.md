@@ -1,0 +1,28 @@
+# Abstraction experiment, round-two conditions: pre-specified rules (written before any run)
+
+Validation only (crossed val60, seeds 1000000..1000059). No test-split episode without an approved pre-declaration.
+
+## Fixed levels
+- coarse, fine: own library (cove/skills/abstraction_library.py), own scripted plans + recovery
+  (cove/skills/levels.plan_spec) as behaviour policy, MockPlanner script and branch follow-up; round-two label recipe;
+  collect.n_frames 2. Configs: configs/abstraction/{data,data_baseline_scoring,eval}_<level>.yaml.
+- mid: NOT retrained. References: r2a (batch 1, 7,479 rows, val60 46/60, matched data) and r2b (31,509 rows, 49/60).
+- Fine has no re-orientation skill (pure primitive library), so its tip cells are weak by construction: every
+  fixed-level comparison is reported overall AND excluding tip.
+- Ceilings (oracle + greedy, baseline-scoring branch server, crossed val60) are measured per level before training.
+
+## Mixed library ("the model picks its own level")
+- Library: union coarse + mid + fine (shared names once); held out push_to, nudge_y, yaw_nudge.
+- Follow-up / reference continuation for branching = the MID plan (caveat: the yardstick is mid-flavoured).
+- K rule (primary, non-privileged, static): for judged stage s of n, each level's plan tail from index
+  floor(len(plan) * s / n) followed by its recovery steps; round-robin coarse, mid, fine; keep the first 15, then
+  retreat + escalate (always), fillers only if the scripted list is shorter. (abstraction_library.mixed_stage_order)
+- Trace: option_sets[].levels (level per offered option), ticks[].lv (offered count per level at each decision), so
+  "picked level" is read against "offered share".
+
+## Pre-specified alternative K rule (validation variant; run ONLY if mixed underperforms the best fixed level)
+Duration-matched quota. R = remaining stages (n - s) x 100 control steps (nominal, static). D_l = the level's
+mean chunk duration in control steps from the round-two Isaac level stats (coarse, mid, fine). Weight
+w_l = exp(-|ln(D_l / R)|); slots_l = max(2, round(15 * w_l / sum(w))), trimmed from the largest quota until the total
+is 15; each level contributes its first slots_l entries of the primary per-level list (plan tail, then recovery);
+then retreat + escalate. Non-privileged (judged stage only). Same data, same training recipe; val60 only.
