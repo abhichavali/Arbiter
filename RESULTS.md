@@ -223,3 +223,71 @@ Reliability-diagram data: `calibration.json` -> methods.<m>.<question>.reliabili
 - First Isaac smoke (DECISIONS #20): the fidelity-gate push never touched the object, so that PASS is void and
   is not reported; camera placement and disturbance magnitudes are being fixed before data collection.
 <!-- END HAND-WRITTEN NOTES -->
+
+## VLA / action-chunking baseline (branch `vla`, 2026-11-30): VALIDATION ONLY, failed baseline so far
+
+End-to-end chunked policies in the same harness (`kind: vla_chunk`, cove/vla/loop.py): same episodes, seeds,
+disturbance schedule, success predicate (6-step ticks), 900-step limit, round-two eval config, pin code_md5_v2
+2184933c (checked in every run). Inputs at run time: both head cameras (512 render -> 256 bilinear, JPEG q95 round
+trip = demo storage), 17-D robot state (ee pos/quat, gripper width, 9 joints), instruction (the task goal text).
+No planner, skills, Switcher or privileged state. Sim time is never slowed: query every k steps, chunk executed
+from t + 4 steps (the fixed delay every method gets), previous chunk open-loop meanwhile. **No test episode was run.**
+
+**Demos.** Demonstrator = the Arbiter r2b stack itself (MockPlanner with the TRACKED, privileged stage; no API
+calls) on TRAIN seeds 110000..111199, crossed 4 tasks x 6 kinds (none + 5 disturbances), 50 per cell:
+1,002/1,200 successful, 380,154 steps; plus oracle (privileged) top-ups: put_mug_in_bin+tip 8/10 (seeds
+121000..121009). mug_on_plate+tip has 4 demos (r2b 4/50; oracle 0/10 on seeds 120000..120009, so no top-up).
+The baselines therefore clone the system they are compared with. Successful demos per cell (of 50):
+bin none/slip/push/tip/move/ee 42/35/42/16(+8 oracle)/49/43; stack 47/49/47/49/49/47; plate 45/44/43/4/42/41;
+shelf 44/45/42/45/47/45. Training set after holding out 5% of episodes by seed hash: 957 episodes, 364,638 frames.
+
+**Models.** ACT from scratch (LeRobot ACTPolicy, ResNet18 x 2 cameras, chunk 50, CVAE, MEAN_STD, ACT AdamW preset
+lr 1e-5, batch 32, 60k steps; task as a 4-D one-hot in observation.environment_state since ACT has no text
+input), trained by cove/vla/train_fast.py: same policy class, processors and optimiser as lerobot-train, own
+loader reading the stored JPEG frames (lerobot-train was data-bound here; on 8 sampled frames state, task one-hot,
+50x7 action chunk and pad mask are bit-identical to LeRobotDataset's, images differ by 1.3-1.7/255 = AV1 vs JPEG).
+SmolVLA = lerobot/smolvla_base (Apache-2.0, ungated; verified on the box) fine-tuned with the documented
+lerobot-train recipe, deviations in /workspace/logs/vla/smolvla_v1.RUNLOG.txt (main one: 2 x 32 gradient
+accumulation instead of batch 64 for GPU sharing, schedule matched in updates; 20k updates, 4.90 GPU-h).
+
+**Every variant (crossed val60 = seeds 1000000..1000059, the episodes of r2b 49/60 and greedy 30/60):**
+
+| Variant | Checkpoint md5 | Execution | val60 | Notes |
+|---|---|---|---|---|
+| act_v1 | 63eb6316 | every 10 steps, latest chunk | 5/60 | bin 1, plate 1, shelf 3; final level 0 in 51/60 |
+| act_v1 | 63eb6316 | every step, temporal ensembling m=0.01 | 2/60 | |
+| act_v1 | 63eb6316 | every 10, latest, align_delay | 2/60 | chunk element d executed d steps after its observation |
+| act_v2_trim (pauses removed) | 6c49201f | every 10, latest, align_delay | 1/60 | |
+| act_v2_trim | 6c49201f | every step, ensembling, align_delay | 1/60 | |
+| smolvla_v1 | 63045977 | every 10, latest, align_delay | 0/60 | final level 0 in 60/60 |
+| act_v3 trim + no state | - | - | not evaluated | stopped at step ~15.5k of 60k (priority change) |
+
+No-disturbance cell (12 val episodes, seeds 1000300.., kind none): act_v1 0/12, act_v2_trim 0/12, smolvla_v1 0/12.
+Diagnostics (not variants): act_v1 on 12 TRAIN seeds that have demos, no disturbance: 1/12; ACT trained only on
+the 17 successful demos of seeds 110000..110023 (15k steps) and run on those same 24 episodes: 0/24.
+So neither baseline can do the tasks even undisturbed: "cannot do the task", not "cannot recover".
+
+Held-out action error (5% of demo episodes, 1,942 samples, mean |a - a_demo| at horizons 1/10/50): act_v1
+.059/.073/.101, act_v2_trim .095/.108/.122, smolvla_v1 .081/.096/.128; zero-motion predictor .168/.172/.189,
+repeat-previous-action .038/.078/.158; gripper sign agreement .97/.97/.95. Offline fit is good; closed loop fails.
+
+**Pause finding.** The demos contain timer-driven pauses of the stack: the first ~65-75 steps wait for the first
+plan (modelled planner latency, hold-controller jitter), and ~6-step exact-zero runs follow every skill switch
+(4-step action delay); 27.6% of frames have max|a| < 0.05. The images cannot show these timers, so identical
+observations map to "wait" and to "go", and act_v1 sits at its start pose for hundreds of steps (recorded frames).
+Removing the pauses (act_v2_trim, 283,532 frames) removed the freeze (the arm leaves home within 60 steps) but the
+policy then closes the gripper on nothing and retries until timeout (per-10-step tracks in the traces): grasp
+placement is not precise enough. The overfit check (0/24 on its own training episodes) leaves open whether a
+remaining pipeline mismatch or the demonstrator's own per-step perception noise (the scripted skills act on noisy
+object estimates the images do not show) is responsible; an open-loop Isaac replay of recorded demo actions,
+which would separate the two, was not run.
+
+**Latency caveat.** Policy compute per batched query (12-13 envs, GPU shared with training jobs), per-episode
+medians: ACT 35-42 ms p50 / 49-59 ms p95 (alone), 77-84 / 232-264 ms (next to SmolVLA training); SmolVLA
+326-435 ms p50 / 396-493 ms p95. Every run used the fixed 4-step (80 ms) delay, which under-models SmolVLA and
+ACT-under-load; the measured-delay mode exists (`delay_mode: measured`) but was not run.
+
+**Cost.** Demos: two collectors x about 5.3 h wall on a shared GPU (+ about 0.5 h oracle top-up); ACT v1 1.81,
+v2 2.15 GPU-h (+ 0.19 check, about 0.5 overfit, 0.6 stopped v3); SmolVLA 4.90 GPU-h; 11 val runs about 0.15-0.6 h
+each. Files: results remote_backup/vla/val/*/disturbance_recovery__*.json (box: /workspace/runs/vla/val),
+checkpoints /workspace/runs/vla/train/{act_v1,act_v2_trim,act_overfit24,smolvla_v1}, demos /workspace/data/vla.
