@@ -48,8 +48,8 @@ class LeRobotChunkPolicy:
         torch = self.torch
         b: dict[str, Any] = {}
         for cam in F.CAMERAS:
-            k = f"observation.images.{cam}"
-            if k in self.input_keys:
+            k = f"observation.images.{cam}"  # always sent: SmolVLA's saved pre-processor renames them to camera1/2
+            if True:
                 im = np.stack([o["images"][cam] for o in obs])
                 b[k] = torch.from_numpy(im).permute(0, 3, 1, 2).contiguous().float() / 255.0
         st = np.stack([o["state"] for o in obs]).astype(np.float32)
