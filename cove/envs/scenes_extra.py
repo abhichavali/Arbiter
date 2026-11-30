@@ -175,6 +175,7 @@ def _kitchen() -> StyledSceneConfig:
     return StyledSceneConfig(
         name="kitchen",
         env_id="env3",
+        robot="galbot",  # boss 2026-11-30: a humanoid; Galbot One Charlie left arm (cove/envs/robots.py), base pinned
         table_z=KITCHEN_Z,
         counter_center_xy=(0.58, 0.0),
         counter_size_xy=(0.90, 1.30),

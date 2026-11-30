@@ -14,6 +14,7 @@ import numpy as np
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--scene", required=True)
+    ap.add_argument("--robot", default=None, help="override the scene's robot (cove/envs/robots.py name)")
     ap.add_argument("--xs", type=float, nargs="+", default=[0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75])
     ap.add_argument("--ys", type=float, nargs="+", default=[-0.4, -0.3, -0.2, -0.1, 0.0, 0.1, 0.2, 0.3, 0.4])
     ap.add_argument("--z", type=float, nargs="+", default=[0.03, 0.25])
@@ -25,6 +26,10 @@ def main(argv=None) -> int:
     from cove.envs.isaac import IsaacSim, IsaacSimCfg, hard_exit
     from cove.envs.scenes import get_scene
     sc = get_scene(a.scene)
+    if a.robot:
+        import dataclasses
+
+        sc = dataclasses.replace(sc, robot=a.robot)
     grid = [(x, y, z) for z in a.z for x in a.xs for y in a.ys]
     B = len(grid) + 1
     sim = IsaacSim(sc, num_envs=B, cfg=IsaacSimCfg(cameras=False))

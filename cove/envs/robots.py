@@ -171,7 +171,32 @@ JACO2 = RobotSpec(
     latch_vel=0.004,
 )
 
-ROBOTS: dict[str, RobotSpec] = {r.name: r for r in (UR10E_2F85, OPENARM, JACO2)}
+# Galbot One Charlie (wheeled humanoid upper body; isaaclab_assets GALBOT_ONE_CHARLIE_CFG, used by Isaac Lab's
+# cube-stacking task). Base PINNED (fix_root_link; no locomotion, no balance control), left arm (7 joints) with its
+# parallel jaw (two prismatic fingers 0..0.045 m); right arm (suction cup) and legs/head held at the asset's default.
+# Measured on box 2: left_gripper_tcp_link has x = approach (gripper base 0.231 m behind), y = closing axis (finger
+# links at y = +-q), fingertips ~2 cm beyond it; so the Franka-convention TCP frame is that link turned +90 deg about y.
+# Opening = q_left + q_right (max 0.09 m). Base placement as in the Isaac Lab stack task (0.6 m behind, 0.8 m below
+# the table top).
+GALBOT = RobotSpec(
+    name="galbot",
+    asset="isaaclab_assets.robots.galbot:GALBOT_ONE_CHARLIE_CFG",
+    arm_joints="left_arm_joint[1-7]",
+    drive_joints="left_gripper_left_joint|left_gripper_right_joint",
+    drive_signs=(1.0, 1.0),
+    hand_body="left_gripper_tcp_link",
+    tcp_offset=(0.0, 0.0, 0.0),
+    tcp_quat=(0.70710678, 0.0, 0.70710678, 0.0),
+    cmd_table=((0.09, 0.045), (0.0, 0.0)),
+    grip_squeeze=0.01,
+    max_opening=0.09,
+    finger_depth=0.08,
+    seed_joint_pos={},
+    base_pos=(-0.60, 0.0, -0.80),
+    nullspace_gain=0.05,
+)
+
+ROBOTS: dict[str, RobotSpec] = {r.name: r for r in (UR10E_2F85, OPENARM, JACO2, GALBOT)}
 
 
 def get_robot(name: str | None) -> RobotSpec | None:

@@ -20,6 +20,7 @@ import numpy as np
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--scene", required=True)
+    ap.add_argument("--robot", default=None, help="override the scene's robot (cove/envs/robots.py name)")
     ap.add_argument("--n", type=int, default=16)
     ap.add_argument("--objs", nargs="*", default=None)
     ap.add_argument("--seed", type=int, default=9_000_000)
@@ -33,6 +34,10 @@ def main(argv=None) -> int:
     from cove.skills.runner import run_skill
 
     sc = get_scene(a.scene)
+    if a.robot:
+        import dataclasses
+
+        sc = dataclasses.replace(sc, robot=a.robot)
     objs = a.objs or [o.name for o in sc.objects if o.graspable and not o.static and o.present_prob >= 1.0]
     B = a.n + 1  # slot 0 idle
     sim = IsaacSim(sc, num_envs=B, cfg=IsaacSimCfg(cameras=False))
