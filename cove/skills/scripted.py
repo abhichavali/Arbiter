@@ -237,6 +237,10 @@ class ScriptedSkill:
             self.scene = scene
             self.size = np.array([o.size for o in scene.objects], dtype=float)
             self.S = _Store(self._fields, len(scene.objects))
+            from cove.envs.robots import robot_for_scene  # envs 2/3 robots; None for the Franka (env 1)
+
+            rs = robot_for_scene(scene.scene)
+            self.finger_depth = rs.finger_depth if rs is not None else None
         self.S.ensure(int(ids.max()) + 1 if len(ids) else 1)
         self.S.reset(ids)
         for p in self.card.params:
@@ -536,6 +540,8 @@ class Grasp(ScriptedSkill):
         yaw = self._grasp_yaw(c, o)
         hover = o["top"] + self.HOVER
         gz = np.maximum(o["p"][:, 2], c.tz + 0.012)
+        if getattr(self, "finger_depth", None) is not None:  # non-Franka robots only (cove/envs/robots.py)
+            gz = np.maximum(gz, o["top"] - self.finger_depth)
         # retry search along the finger-closing axis (same offsets as fine.DescendTo): with biased
         # pose estimates a finger lands on a tight-fit object's rim again and again at the same spot
         # (measured on IsaacSim, noisy state: 6/32 mug grasps timed out after 3 identical retries)
@@ -801,6 +807,8 @@ class Upright(ScriptedSkill):
         yaw = nearest_sym_yaw(np.arctan2(u[:, 1], u[:, 0]), ref, np.pi)
         hover = o["top"] + 0.06
         gz = np.maximum(o["p"][:, 2], c.tz + 0.012)
+        if getattr(self, "finger_depth", None) is not None:  # non-Franka robots only (cove/envs/robots.py)
+            gz = np.maximum(gz, o["top"] - self.finger_depth)
         dxy = np.linalg.norm(o["p"][:, :2] - c.ee[:, :2], axis=1)
         ph = c.phase
         m = ph == 0

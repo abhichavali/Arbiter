@@ -41,6 +41,9 @@ class RobotSpec:
     fix_root: bool = True
     disable_gravity: bool | None = None  # None: as the asset says
     max_opening: float = 0.08  # physical full opening (m); reported/commanded widths are scaled by 0.08 / this
+    # skill parameter: the deepest the TCP may go below an object's top when grasping (fingers shorter than the
+    # Franka's: the palm hits a tall object's top before the TCP reaches its centre). None = no limit (Franka).
+    finger_depth: float | None = None
     actuator_overrides: dict = field(default_factory=dict)  # actuator group -> {field: value} (ImplicitActuatorCfg)
 
     @property
@@ -68,6 +71,8 @@ UR10E_2F85 = RobotSpec(
                (0.0, 0.8203)),
     grip_squeeze=0.04,
     max_opening=0.087,
+    # box 2: descending onto the 11 cm can stalled with the TCP 4.3 cm below its top (palm on the can)
+    finger_depth=0.035,
     # the asset's drive (stiffness 11.25, velocity limit 1 rad/s) closed 8 mm in 0.4 s on box 2 and the latch took
     # that slow closing for contact; a Robotiq 2F-85 closes at up to 150 mm/s and grips with 20-235 N
     actuator_overrides={"gripper_drive": {"stiffness": 200.0, "damping": 6.0, "velocity_limit_sim": 4.0,
@@ -85,6 +90,17 @@ def get_robot(name: str | None) -> RobotSpec | None:
     if name in (None, "", "franka"):
         return None
     return ROBOTS[name]
+
+
+def robot_for_scene(scene_name: str | None) -> RobotSpec | None:
+    """RobotSpec of a scene by name (None: Franka / unknown scene). Used by the scripted skills for the few
+    robot-specific skill parameters (RobotSpec.finger_depth)."""
+    try:
+        from cove.envs.scenes import get_scene
+
+        return get_robot(getattr(get_scene(scene_name), "robot", None))
+    except KeyError:
+        return None
 
 
 def width_to_cmd(spec: RobotSpec, width):
