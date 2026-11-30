@@ -234,6 +234,15 @@ def build_method(name: str, spec: dict[str, Any], bc: BuildContext, loop_cfg: An
             return VLMOnly1HzArbiter(ch, period_steps=period)
 
         return MethodRuntime(name, make, False, "direct", pf, mode, labels)
+    if kind == "vla_chunk":  # end-to-end action-chunking policy (cove.vla): no planner, no skills, no Switcher
+        from cove.vla.loop import VLAParams, run_batch_vla
+        from cove.vla.server import HoldPolicy, RemotePolicy
+
+        vp = VLAParams.from_spec(spec)
+        pol = RemotePolicy(spec["remote"]) if spec.get("remote") else HoldPolicy()
+        labels.update(vla_params=dataclasses.asdict(vp), vla_params_obj=vp, remote=spec.get("remote"),
+                      planner=None, privileged_skills=None)
+        return MethodRuntime(name, lambda e, ep: pol, False, "direct", None, None, labels, batch_runner=run_batch_vla)
     if kind == "random":
         return MethodRuntime(name, lambda e, ep: RandomArbiter(seed=ep.seed), False, "direct", pf, mode, labels)
     raise ValueError(f"unknown method kind {kind!r}")

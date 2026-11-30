@@ -133,6 +133,7 @@ class MethodRuntime:
     contingency_mode: str | None = None  # overrides LoopConfig.contingency_mode
     labels: dict[str, Any] = field(default_factory=dict)  # extra privileged flags / notes for outputs
     stats_fn: Callable[[list[Any]], dict[str, Any]] | None = None
+    batch_runner: Callable[..., list[Any]] | None = None  # replaces run_batch (cove.vla.loop: end-to-end policies)
 
 
 def mock_planner_factory(lib: SkillLibrary, ctx: TaskContext, goal: str, subgoals: Sequence[str], vocab,
@@ -872,7 +873,7 @@ def run_episodes(sim: SimBackend, library: SkillLibrary, episodes: Sequence[Eval
     step = B - 1 if skip0 else B
     for i in range(0, len(episodes), step):
         chunk = list(episodes[i:i + step])
-        out += run_batch(sim, library, ([None] + chunk) if skip0 else chunk, method, cfg, data_cfg, decomposer,
-                         log=log)
+        out += (method.batch_runner or run_batch)(sim, library, ([None] + chunk) if skip0 else chunk, method, cfg,
+                                                  data_cfg, decomposer, log=log)
         log(f"[eval] {method.name}: {len(out)}/{len(episodes)} episodes")
     return out
