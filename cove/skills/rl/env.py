@@ -70,8 +70,8 @@ class RobustConfig:
     settle_steps: int = 0  # success counts only if the predicate still holds after this many idle steps
 
     @classmethod
-    def recipe_env3(cls) -> "RobustConfig":
-        return cls(max_delay=2, perturb_prob=1.0 / 150.0)
+    def recipe_env3(cls) -> "RobustConfig":  # TRAINING (settle window added 2026-12-01, boss decision)
+        return cls(max_delay=2, perturb_prob=1.0 / 150.0, settle_steps=25)
 
     @classmethod
     def eval_nominal_env3(cls) -> "RobustConfig":
@@ -132,7 +132,7 @@ class SkillRLEnv:
         w = np.array([bw[i] if i < len(bw) else 1.0 for i in usable], float)
         self.case_p = (w / w.sum()) if (len(w) and w.sum() > 0 and not np.allclose(w, w[0])) else None
         self.max_steps = np.array([cards[s].max_steps for s in spec.skills])
-        self.max_episode_length = int(self.max_steps.max())
+        self.max_episode_length = int(self.max_steps.max()) + int(self.robust.settle_steps)
         self.episode_length_buf = torch.zeros(B, dtype=torch.long, device=device)
         self.cfg: dict[str, Any] = {}
         # per-env task context (numpy for rewards, torch for obs)
@@ -311,14 +311,8 @@ class SkillRLEnv:
             self._abuf[0] = a
             d = torch.as_tensor(self._delay, device=self.device)
             a_exec = self._abuf[d, torch.arange(self.num_envs, device=self.device)]
-        settling = self._settle >= 0
-        if settling.any():  # settle window: idle (no motion, hold the current opening)
-            from cove.skills.runner import idle_actions
-
-            ia = torch.as_tensor(idle_actions(self._st if self._st is not None else self.sim.state()),
-                                 dtype=a_exec.dtype, device=self.device)
-            sm = torch.as_tensor(settling, device=self.device)
-            a_exec = torch.where(sm[:, None], ia, a_exec)
+        # settle window: the POLICY keeps acting (deployment-faithful: in the Arbiter loop a finished skill keeps
+        # running until the Switcher changes it, switching.done_keeps_current = true); train and eval identical
         if self.robust.perturb_prob > 0 or self.robust.forced_perturb:
             self._perturb()
         if hasattr(self.sim, "step_torch"):
@@ -334,6 +328,8 @@ class SkillRLEnv:
         phi = self._potential(st, ids)
         ok = success(self.done_when, st, self.scene)
         failed = self._failed(st) & ~ok
+        t_np_pre = self.episode_length_buf.cpu().numpy() + 1
+        ok, failed, timeout, done = self._settle_logic(ok, failed, t_np_pre)
         a2 = (a_np ** 2).sum(-1)
         step_r = np.zeros(self.num_envs)
         for si in range(len(self.spec.skills)):
@@ -344,28 +340,6 @@ class SkillRLEnv:
         self.phi = phi
         self.episode_length_buf += 1
         t_np = self.episode_length_buf.cpu().numpy()
-        if self.robust.forced_perturb:  # >= 1 perturbation while the skill is active: if it would finish
-            # unperturbed, perturb it now and let it continue (it must re-achieve its end state)
-            unp = ok & (self._settle < 0) & (self._np_ep == 0)
-            if unp.any():
-                self._force_now = unp
-                self._perturb()
-                self._force_now = None
-                ok = ok & ~unp
-        if self.robust.settle_steps > 0:  # eval: success must still hold after the settle window
-            start = ok & (self._settle < 0)
-            self._settle[start] = self.robust.settle_steps
-            cont = self._settle > 0
-            self._settle[cont] -= 1
-            fin = (self._settle == 0)
-            ok = fin & ok  # success only when the window ends with the predicate true
-            settling_now = self._settle > 0
-            failed = failed & ~settling_now & ~fin
-            timeout = (t_np >= self.T) & ~ok & ~failed & ~settling_now & ~fin
-            done = ok | timeout | failed | (fin & ~ok)
-        else:
-            timeout = (t_np >= self.T) & ~ok & ~failed
-            done = ok | timeout | failed
         self.timing["reward"] += time.perf_counter() - t2
         self.prev_a = a.clone()
         extras: dict[str, Any] = {"time_outs": torch.as_tensor(timeout, device=self.device),
@@ -387,6 +361,35 @@ class SkillRLEnv:
         obs = self._observe(st, stt)
         return (obs, torch.as_tensor(r, dtype=torch.float32, device=self.device),
                 torch.as_tensor(done, device=self.device), extras)
+
+    def _settle_logic(self, ok: np.ndarray, failed: np.ndarray, t_np: np.ndarray):
+        """(ok, failed, timeout, done) after the forced-perturbation rule and the settle window
+        (docs/SKILL_RL_RECIPE_ENV3.md). Success = the predicate holds at the END of a ``settle_steps`` window that
+        starts when it first holds (the policy keeps acting); it is the step on which the success bonus is paid.
+        Episodes that fail or time out before any perturbation are failures like any other (counted, not dropped)."""
+        if self.robust.forced_perturb:  # >= 1 perturbation while the skill is active: if it would finish
+            # unperturbed, perturb it now and let it continue (it must re-achieve its end state)
+            unp = ok & (self._settle < 0) & (self._np_ep == 0)
+            if unp.any():
+                self._force_now = unp
+                self._perturb()
+                self._force_now = None
+                ok = ok & ~unp
+        if self.robust.settle_steps <= 0:
+            timeout = (t_np >= self.T) & ~ok & ~failed
+            return ok, failed, timeout, ok | timeout | failed
+        start = ok & (self._settle < 0)
+        self._settle[start] = self.robust.settle_steps
+        cont = self._settle > 0
+        self._settle[cont] -= 1
+        fin = self._settle == 0
+        ok = fin & ok
+        settling_now = self._settle > 0
+        failed = failed & ~settling_now & ~fin
+        # the window may run past the skill's timeout by at most settle_steps
+        timeout = (t_np >= self.T + self.robust.settle_steps) & ~ok & ~failed & ~fin | \
+                  ((t_np >= self.T) & ~settling_now & ~ok & ~failed & ~fin)
+        return ok, failed, timeout, ok | timeout | failed | (fin & ~ok)
 
     def _perturb(self) -> None:
         """Mid-skill perturbations: with probability ``perturb_prob`` per env and step, push the skill's object

@@ -19,7 +19,7 @@ n_boot: 2000
 seed: 0
 data_root: null             # labeled dataset (cove/data layout) for the offline experiments (3, 4)
 label_version: null         # labels/v<k>; null = highest present
-tasks: [cup_in_sink, glass_on_rack, bottle_to_shelf, stack_lunchboxes]
+tasks: [cup_in_sink, glass_on_rack, jar_to_shelf, stack_lunchboxes]
 episodes: {test: 60, test_heldout_layout: 20}   # round 2: multiples of 20 = 4 tasks x 5 kinds (also the val count: eval_split=val uses "test")
 disturbance_kinds: [slip, push, tip, move_target, ee_bump]   # kill test = disturbance-recovery episodes (every episode disturbed once)
 # round 2: "crossed" = every (task, disturbance kind) cell equally often in each block of len(tasks) x len(kinds)

@@ -13,7 +13,7 @@ level: mid    # skill abstraction level: coarse | mid | fine. Non-mid levels rep
 
 collect:
   scene: kitchen
-  tasks: [cup_in_sink, glass_on_rack, bottle_to_shelf, stack_lunchboxes]
+  tasks: [cup_in_sink, glass_on_rack, jar_to_shelf, stack_lunchboxes]
   num_envs: 64                     # collect (cameras, 256 px); branch runs with --num-envs 2048 (BRANCH_NUM_ENVS)
   episodes: {train: 144, val: 24, test: 0}   # round 2: multiples of 24 = 4 tasks x 6 kinds (crossed design)   # sized from measured branching throughput (~2.2 s/state)
   seed_base: {train: 20000000, val: 21000000, test: 22000000}   # disjoint seed ranges: split by episode, never by state
@@ -98,10 +98,10 @@ plans:
     steps: [[reach_above, {obj: glass_0}], [grasp, {obj: glass_0}], [lift, {obj: glass_0}],
             [carry_above, {obj: glass_0, dest: rack_0}], [place_in, {obj: glass_0, dest: rack_0}]]
     recovery: [[regrasp, {obj: glass_0}], [upright, {obj: glass_0}], [back_off, {obj: glass_0}], [retreat_and_hold, {}]]
-  bottle_to_shelf:
-    steps: [[reach_above, {obj: bottle_0}], [grasp, {obj: bottle_0}], [lift, {obj: bottle_0}],
-            [carry_above, {obj: bottle_0, dest: shelf_0}], [place_in, {obj: bottle_0, dest: shelf_0}]]
-    recovery: [[regrasp, {obj: bottle_0}], [upright, {obj: bottle_0}], [back_off, {obj: bottle_0}], [retreat_and_hold, {}]]
+  jar_to_shelf:
+    steps: [[reach_above, {obj: jar_0}], [grasp, {obj: jar_0}], [lift, {obj: jar_0}],
+            [carry_above, {obj: jar_0, dest: shelf_0}], [place_in, {obj: jar_0, dest: shelf_0}]]
+    recovery: [[regrasp, {obj: jar_0}], [upright, {obj: jar_0}], [back_off, {obj: jar_0}], [retreat_and_hold, {}]]
   stack_lunchboxes:
     steps: [[reach_above, {obj: lunchbox_0}], [grasp, {obj: lunchbox_0}], [lift, {obj: lunchbox_0}],
             [carry_above, {obj: lunchbox_0, dest: lunchbox_1}], [stack_on, {obj: lunchbox_0, base: lunchbox_1}]]

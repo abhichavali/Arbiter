@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 
 TASKS = {"cup_in_sink": ("cup_0", "sink_0"), "glass_on_rack": ("glass_0", "rack_0"),
-         "bottle_to_shelf": ("bottle_0", "shelf_0"), "stack_lunchboxes": ("lunchbox_0", "lunchbox_1")}
+         "jar_to_shelf": ("jar_0", "shelf_0"), "stack_lunchboxes": ("lunchbox_0", "lunchbox_1")}
 
 
 def main(argv=None) -> int:

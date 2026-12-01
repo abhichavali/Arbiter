@@ -197,7 +197,10 @@ def _kitchen() -> StyledSceneConfig:
                        colors=("red", "blue", "white", "yellow"), mass=0.25),
             ObjectSpec("glass_0", "glass", (0.06, 0.06, 0.11), _k(0.42, -0.13, 0.11), "cylinder",
                        pos_jitter=(0.04, 0.05), colors=("cyan", "white", "green"), mass=0.25),
-            ObjectSpec("bottle_0", "bottle", (0.055, 0.055, 0.16), _k(0.62, 0.05, 0.16), "cylinder",
+            # task change 2026-12-01 (boss): bottle_to_shelf -> jar_to_shelf. The 16 cm bottle released on the 14 cm
+            # deep shelf toppled off in the RL seam chain (2/64 on the shelf, 33 fell to the floor, 29 tipped on the
+            # counter); no other task uses the bottle, so it is removed. A squat jar (6 x 8 cm) replaces it.
+            ObjectSpec("jar_0", "jar", (0.06, 0.06, 0.08), _k(0.62, 0.05, 0.08), "cylinder",
                        pos_jitter=(0.05, 0.06), colors=("green", "brown", "blue", "orange"), mass=0.30),
             ObjectSpec("lunchbox_0", "lunchbox", (0.06, 0.06, 0.045), _k(0.44, 0.16, 0.045), pos_jitter=(0.04, 0.04),
                        colors=("pink", "orange", "purple", "red"), mass=0.12),
@@ -267,9 +270,9 @@ def _kitchen() -> StyledSceneConfig:
                 Subgoal("Place the {glass_0} on the drying rack.",
                         "in(glass_0,rack_0) & upright(glass_0) & ~holding(any)"),
             )),
-            TaskSpec("bottle_to_shelf", "Put the {bottle_0} on the cabinet shelf.", (
-                Subgoal("Grasp the {bottle_0}.", "holding(bottle_0)"),
-                Subgoal("Place the {bottle_0} on the cabinet shelf.", "in(bottle_0,shelf_0) & ~holding(any)"),
+            TaskSpec("jar_to_shelf", "Put the {jar_0} on the cabinet shelf.", (
+                Subgoal("Grasp the {jar_0}.", "holding(jar_0)"),
+                Subgoal("Place the {jar_0} on the cabinet shelf.", "in(jar_0,shelf_0) & ~holding(any)"),
             )),
             TaskSpec("stack_lunchboxes", "Stack the {lunchbox_0} on the {lunchbox_1}.", (
                 Subgoal("Grasp the {lunchbox_0}.", "holding(lunchbox_0)"),

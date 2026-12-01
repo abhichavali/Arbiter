@@ -116,3 +116,23 @@ counted a predicate that was true for one step. Corrected evaluation (`RobustCon
   (no motion, gripper opening held) - the same 25 idle steps the task scoring uses.
 Thresholds unchanged (pass: perturbed >= 0.60; robust: perturbed >= 0.80 and nominal >= 0.90). The pilot's original
 perturbed numbers and tiers (eval.json) are SUPERSEDED by the re-scored eval_v2.json and marked so in the ledger.
+
+## Training settle window (boss decision 2026-12-01, before any further training; uniform)
+Evidence (re-scored pilot students, eval_v2 with a 25-step idle settle window): nominal success fell from
+1.00 / 0.966 / 1.00 to 0.444 / 0.737 / 0.548 (hover / grasp / place) - the policies had learned to touch the
+predicate boundary because training ended the episode at the first step the predicate held.
+Change, identical in training and evaluation (`RobustConfig.recipe_env3()` / `eval_*_env3()`, `SkillRLEnv._settle_logic`):
+- when the success predicate first holds, a 25-step window starts; the episode succeeds (success bonus paid,
+  episode terminated) only if the predicate still holds at the end of the window; otherwise it ends as a failure;
+- **what acts during the window: the skill's own policy keeps acting.** This matches the Arbiter loop, where a
+  finished skill keeps running until the Switcher selects another one (`switching.done_keeps_current = true` in every
+  env-1 round-two and env-3 evaluation); there is no separate hold controller between skills. The eval_v2 numbers
+  above used an idle hold instead and are superseded for all skills trained after this change;
+- the window may run past the skill's timeout by at most 25 steps; episodes that fail or time out before any
+  perturbation count as failures (they are in the denominators; that is why grasp's minimum perturbation count was 0).
+
+## Task change (boss decision 2026-12-01)
+bottle_to_shelf -> **jar_to_shelf** (squat jar 6 cm x 8 cm, same shelf). Evidence: RL seam chain, nominal, 64 episodes,
+camera on the shelf: 2 bottles stayed on the shelf, 33 fell to the floor, 29 lay tipped on the counter after release.
+The bottle is removed from the scene (no other task used it). Policies trained before the change observe the old
+object set and are not reused.

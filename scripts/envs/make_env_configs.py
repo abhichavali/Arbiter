@@ -32,12 +32,11 @@ ENVS = {
     },
     "env3": {
         "scene": "kitchen", "seed_base": (20_000_000, 21_000_000, 22_000_000), "heldout": 23_000_000,
-        "tasks": ["cup_in_sink", "glass_on_rack", "bottle_to_shelf", "stack_lunchboxes"],
+        "tasks": ["cup_in_sink", "glass_on_rack", "jar_to_shelf", "stack_lunchboxes"],
         "plans": {
             "cup_in_sink": ("cup_0", "sink_0", "place_in", ["regrasp", "upright", "back_off", "retreat_and_hold"]),
             "glass_on_rack": ("glass_0", "rack_0", "place_in", ["regrasp", "upright", "back_off", "retreat_and_hold"]),
-            "bottle_to_shelf": ("bottle_0", "shelf_0", "place_in", ["regrasp", "upright", "back_off",
-                                                                     "retreat_and_hold"]),
+            "jar_to_shelf": ("jar_0", "shelf_0", "place_in", ["regrasp", "upright", "back_off", "retreat_and_hold"]),
             "stack_lunchboxes": ("lunchbox_0", "lunchbox_1", "stack_on", ["regrasp", "back_off", "retreat_and_hold"]),
         },
     },
