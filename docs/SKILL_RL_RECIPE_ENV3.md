@@ -148,3 +148,10 @@ states from which it satisfies the Sonnet success predicate through the 25-step 
 Fails if (i) >= 0.5 for success or for failure, (ii) >= 0.5, (iii) == 0 where a scripted sequence exists, or (iv).
 A spec that fails preflight is not trained; the factual preflight output goes back to Ember as the failure summary
 (its single re-author); a re-authored spec that fails preflight is recorded failed-at-preflight.
+
+## drive_to_station: NOT ATTEMPTED (user decision 2026-12-01: option (c), drop for now)
+Requested: drive the Galbot base from 0.5-1.5 m away to the pinned station pose. Asset facts (robot_probe, box 1):
+the Galbot One Charlie USD has 23 joints (leg_joint1-4, head 2, left arm 7, left gripper 2, right arm 7, right
+suction 1), **no actuated wheel / chassis joints**, and its articulation root is **fixed in the USD** (fixed_base
+True without fix_root_link). Only a kinematic planar base (teleporting the fixed root from a velocity command) would
+be possible; SimState and the predicate DSL carry no base pose. Estimated 3-4 h of work; not built, not trained.
