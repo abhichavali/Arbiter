@@ -344,6 +344,14 @@ class SkillRLEnv:
         self.phi = phi
         self.episode_length_buf += 1
         t_np = self.episode_length_buf.cpu().numpy()
+        if self.robust.forced_perturb:  # >= 1 perturbation while the skill is active: if it would finish
+            # unperturbed, perturb it now and let it continue (it must re-achieve its end state)
+            unp = ok & (self._settle < 0) & (self._np_ep == 0)
+            if unp.any():
+                self._force_now = unp
+                self._perturb()
+                self._force_now = None
+                ok = ok & ~unp
         if self.robust.settle_steps > 0:  # eval: success must still hold after the settle window
             start = ok & (self._settle < 0)
             self._settle[start] = self.robust.settle_steps
@@ -388,6 +396,8 @@ class SkillRLEnv:
         m = self.rng.random(self.num_envs) < self.robust.perturb_prob
         if self.robust.forced_perturb:
             m |= self.episode_length_buf.cpu().numpy() == self._forced_at
+        if getattr(self, "_force_now", None) is not None:
+            m = np.asarray(self._force_now, bool).copy()
         m &= self._settle < 0  # never during the settle window
         hit = np.nonzero(m)[0]
         if not len(hit):

@@ -107,6 +107,8 @@ counted a predicate that was true for one step. Corrected evaluation (`RobustCon
 `eval_perturbed_env3()`, `train.py` eval and `--rescore`):
 - every PERTURBED eval episode receives at least one perturbation while the skill is active: one is scheduled at a
   random step in [3, min(timeout, 50 x duration_s[1])) on top of the 1/150 process (never during the settle window);
+  an episode that reaches its end state before any perturbation is perturbed at that moment and must re-achieve it
+  (added after the first re-score showed 0 perturbations in some episodes: mean 0.12-0.28, minimum 0);
   the eval reports perturbations per episode (mean, total, minimum);
 - a push that releases a held object is a perturbation the skill may legitimately fail; episodes that fail after a
   perturbation hit while the skill's object was held are reported separately as `fail_released`;
