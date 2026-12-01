@@ -10,6 +10,8 @@ DEADLINE=$(date -u -d "2026-12-02 07:30" +%s)
 H="--rl_prefix reach_above=hover_aligned_for_grasp:$V/train/hover_aligned_for_grasp/policy.pt"
 STREAM=$1; WAITFOR=$2; WAITFILE=$3
 until grep -q "$WAITFOR" $WAITFILE 2>/dev/null; do sleep 120; done
+# items an earlier queue skipped at its 21:30 deadline go to the END of the round-2 order (once)
+flock $R2/queue.lock bash -c "grep -ho 'DEADLINE: not started [a-z_0-9]*' $L/prio*.log 2>/dev/null | awk '{print \"reauthor:\" \$4}' | while read x; do grep -qx \"\$x\" $R2/order.txt $R2/order_appended.txt 2>/dev/null || { echo \"\$x\" >> $R2/order.txt; echo \"\$x\" >> $R2/order_appended.txt; }; done"
 npassed() { $COVE_PY - <<PY
 import json, glob
 p=set()
