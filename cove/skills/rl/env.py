@@ -203,15 +203,16 @@ class SkillRLEnv:
             self.skill_i[e] = self.spec.skills.index(case.skill)
             self.obj[e], self.dest[e], self.param[e] = slot_indices(card, case.params, self.names)
             sp = self.skill_specs[case.skill]
-            self.done_when[e] = format_template(sp.success, case.params)
-            self.failure[e] = tuple(format_template(f, case.params) for f in sp.terminate.failure)
+            cp = {**{k: v for k, v in getattr(sp, "param_defaults", {}).items()}, **case.params}  # defaults fill gaps
+            self.done_when[e] = format_template(sp.success, cp)
+            self.failure[e] = tuple(format_template(f, cp) for f in sp.terminate.failure)
             self.T[e] = sp.max_steps
             for k, pn in enumerate(sp.object_params()[:4]):
                 self.oidx[e, k] = self.names.index(case.params[pn])
             for k, p in enumerate([p for p in sp.params if p.type == "float"][:4]):
                 self.fval[e, k] = float(case.params.get(p.name, sp.param_defaults.get(
                     p.name, 0.5 * (p.lo + p.hi) if p.lo is not None and p.hi is not None else 0.0)))
-            self.gates[e] = {t.gate: format_template(t.gate, case.params) for t in sp.reward if t.gate}
+            self.gates[e] = {t.gate: format_template(t.gate, cp) for t in sp.reward if t.gate}
         tid = torch.as_tensor(ids, device=self.device)
         if hasattr(self, "_abuf"):
             self._abuf[:, tid] = 0.0

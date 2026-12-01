@@ -211,7 +211,9 @@ def main(argv=None) -> dict[str, Any]:
              "place_at_destination": [("carry_above", "obj+dest"), ("place_in", "obj+dest")],
              "grasp_low_cup_or_box_and_lift": [("grasp", "obj"), ("lift", "obj")],
              "grasp_tall_cylinder_and_lift": [("grasp", "obj"), ("lift", "obj")],
-             "grasp_box_by_long_sides_and_lift": [("grasp", "obj"), ("lift", "obj")]}
+             "grasp_box_by_long_sides_and_lift": [("grasp", "obj"), ("lift", "obj")],
+             "descend_around_obj": [("reach_above", "obj")], "coarse_reapproach_obj": [("reach_above", "obj")],
+             "align_gripper_yaw_over_obj": [("reach_above", "obj")]}
     import dataclasses as _dc2
 
     substituted = []
@@ -221,8 +223,11 @@ def main(argv=None) -> dict[str, Any]:
         for c in ini.cases:
             after = []
             for n, p in c.after:
-                if n in teacher_lib or n not in SUBST:
+                if n in teacher_lib:
                     after.append((n, p))
+                    continue
+                if n not in SUBST:  # dropped / merged / failed skill with no scripted equivalent listed: removed
+                    substituted.append(f"{n}->removed")
                     continue
                 for sn, keys in SUBST[n]:
                     pp = {"obj": p.get("obj")} if keys == "obj" else {"obj": p.get("obj"), "dest": p.get("dest")}
