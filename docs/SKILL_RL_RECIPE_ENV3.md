@@ -136,3 +136,15 @@ bottle_to_shelf -> **jar_to_shelf** (squat jar 6 cm x 8 cm, same shelf). Evidenc
 camera on the shelf: 2 bottles stayed on the shelf, 33 fell to the floor, 29 lay tipped on the counter after release.
 The bottle is removed from the scene (no other task used it). Policies trained before the change observe the old
 object set and are not reused.
+
+## Pipeline PREFLIGHT (boss decision 2026-12-01; a pipeline check, not a recipe change; never edits a spec)
+Before any spec trains (`train.py --preflight`, run by `scripts/envs/skill_pipeline.py`): 64 envs, start states built
+exactly as for training (same start-bank rules, substitutions and RL predecessors), no learning:
+(i) fraction of start states where the success predicate or a failure predicate already holds at step 0;
+(ii) fraction hitting a failure predicate within 10 steps under zero action;
+(iii) for the closest scripted sequence (by skill-name keyword, `train.py: SCRIPTED_EQUIV`), the fraction of start
+states from which it satisfies the Sonnet success predicate through the 25-step settle window;
+(iv) all predecessors / template params resolve and a start bank can be built.
+Fails if (i) >= 0.5 for success or for failure, (ii) >= 0.5, (iii) == 0 where a scripted sequence exists, or (iv).
+A spec that fails preflight is not trained; the factual preflight output goes back to Ember as the failure summary
+(its single re-author); a re-authored spec that fails preflight is recorded failed-at-preflight.

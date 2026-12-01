@@ -109,6 +109,9 @@ def parse(argv=None) -> argparse.Namespace:
     ap.add_argument("--rl_prefix", default="",
                     help="comma list scripted=rl_skill:policy.pt: start-bank prefixes run the PASSED RL student "
                          "instead of the scripted skill (boss rule 3); recorded in <out>/bank_source.json")
+    ap.add_argument("--preflight", action="store_true", help="pipeline check only (no learning): preflight.json")
+    ap.add_argument("--preflight_per_case", type=int, default=16)
+    ap.add_argument("--preflight_steps", type=int, default=300)
     ap.add_argument("--rescore", action="store_true",
                     help="no training: load <out>/policy.pt's student and re-run the evaluation into eval_v2.json")
     ap.add_argument("--early_stop", type=float, default=0.0,
@@ -251,6 +254,14 @@ def main(argv=None) -> dict[str, Any]:
                               preconditions={s: specs[s].precondition for s in skills})
         return bank_for_specs(sim, teacher_lib, [specs[s] for s in skills], n, seed0=seed0)
 
+    if a.preflight:
+        res = preflight(sim, teacher_lib, specs[skills[0]], make_bank(30_000 + a.seed, a.preflight_per_case),
+                        a.preflight_steps)
+        res["substitutions"] = json.loads((out / "prefix_substitutions.json").read_text()) \
+            if (out / "prefix_substitutions.json").exists() else []
+        (out / "preflight.json").write_text(json.dumps(res, indent=1, default=str))
+        print("PREFLIGHT " + json.dumps({k: res[k] for k in ("pass", "reasons")}), flush=True)
+        return {"status": "preflight", "preflight": res}
     if bank_path.exists():
         bank = StartBank.load(bank_path)
     else:
@@ -411,6 +422,109 @@ def main(argv=None) -> dict[str, Any]:
         print(f"STOP AND ASK: GPU-hour cap {max_h} h reached (configs/budget.yaml)")
     print("TRAIN_RESULT " + json.dumps(summary))
     return summary
+
+
+# scripted equivalents for preflight check (iii): closest scripted sequence by skill-name keyword (first match)
+SCRIPTED_EQUIV = [("retreat", ["retreat_and_hold"]), ("reapproach", ["reach_above"]), ("hover", ["reach_above"]),
+                  ("approach", ["reach_above"]), ("regrasp", ["regrasp"]), ("lying", ["grasp", "lift"]),
+                  ("tipped", ["upright"]), ("pick_and_place", ["grasp", "lift", "carry_above", "place_in"]),
+                  ("grasp", ["grasp", "lift"]), ("carry", ["carry_above"]), ("recenter", ["carry_above"]),
+                  ("place", ["carry_above", "place_in"]), ("lift_clear", ["release", "back_off"]),
+                  ("lift", ["lift"])]
+
+
+def preflight(sim, teacher_lib, sp, bank, steps: int) -> dict[str, Any]:
+    """Pipeline check before any training (never edits the spec; docs/SKILL_RL_RECIPE_ENV3.md):
+    (i) start states already satisfying success / a failure predicate; (ii) failure within 10 steps under zero
+    action; (iii) the closest scripted sequence ever satisfies the success predicate through the 25-step settle
+    window; (iv) references resolve (start bank built, templates format with param defaults)."""
+    from cove.core.predicates import check_batch, format_template
+    from cove.envs.perception import PerceptionModel
+    from cove.skills.runner import idle_actions, run_skill
+
+    out: dict[str, Any] = {"skill": sp.name, "success": sp.success, "failure": list(sp.terminate.failure),
+                           "bank_states": int(sum(len(x) for x in bank.snaps)), "reasons": []}
+    scene = sim.scene_info()
+    B = sim.num_envs
+    if out["bank_states"] == 0:
+        out["reasons"].append("iv: no start state could be built (prefixes / precondition never hold)")
+        out["pass"] = False
+        return out
+    snaps, params = [], []
+    for c, ss in zip(bank.cases, bank.snaps):
+        for snp in ss:
+            snaps.append(snp)
+            params.append({**sp.param_defaults, **c.params})
+    k = min(B, len(snaps))
+    idx = np.random.default_rng(0).choice(len(snaps), k, replace=len(snaps) < k)
+    ids = list(range(k))
+
+    def restore():
+        if hasattr(sim, "restore_many"):
+            sim.restore_many([snaps[i] for i in idx], [[e] for e in ids])
+        else:
+            for e, i in zip(ids, idx):
+                sim.restore(snaps[i], [e])
+
+    try:
+        succ_t = [format_template(sp.success, params[i]) for i in idx]
+        fail_t = [[format_template(f, params[i]) for f in sp.terminate.failure] for i in idx]
+    except KeyError as e:
+        out["reasons"].append(f"iv: template parameter does not resolve: {e}")
+        out["pass"] = False
+        return out
+
+    def check(exprs, st):
+        return np.array([bool(check_batch(x, st.select(np.array([e])), scene)[0]) for e, x in zip(ids, exprs)])
+
+    def failed(st):
+        f = np.zeros(k, bool)
+        for j in range(max((len(x) for x in fail_t), default=0)):
+            f |= check([x[j] if j < len(x) else "false" for x in fail_t], st)
+        return f
+
+    restore()
+    st = sim.state()
+    out["i_success_at_start"] = float(check(succ_t, st).mean())
+    out["i_failure_at_start"] = float(failed(st).mean())
+    ended = np.zeros(k, bool)
+    for _ in range(10):
+        sim.step(idle_actions(sim.state()))
+        ended |= failed(sim.state())
+    out["ii_failure_within_10_idle_steps"] = float(ended.mean())
+    seq = next((v for kw, v in SCRIPTED_EQUIV if kw in sp.name), None)
+    out["iii_scripted_sequence"] = seq
+    if seq is not None:
+        restore()
+        per = PerceptionModel(sim.num_envs, len(scene.objects), seeds=list(range(sim.num_envs)))
+        hit = np.zeros(k, bool)
+        for name in seq:
+            if name not in teacher_lib:
+                continue
+            sk = teacher_lib.make(name)
+            pp = []
+            for i in idx:
+                d = {kk: vv for kk, vv in params[i].items()}
+                pp.append({p.name: d[p.name] for p in sk.card.params if p.name in d})
+            run_skill(sim, sk, ids, pp, perception=None if sk.privileged else per,
+                      max_steps=min(steps, sk.card.max_steps))
+        held = check(succ_t, sim.state())
+        for _ in range(25):  # settle window
+            sim.step(idle_actions(sim.state()))
+            held &= check(succ_t, sim.state())
+        hit |= held
+        out["iii_scripted_success_through_settle"] = float(hit.mean())
+    r = out["reasons"]
+    if out["i_success_at_start"] >= 0.5:
+        r.append(f"i: success already true at start in {out['i_success_at_start']:.2f} of start states")
+    if out["i_failure_at_start"] >= 0.5:
+        r.append(f"i: a failure predicate is true at start in {out['i_failure_at_start']:.2f} of start states")
+    if out["ii_failure_within_10_idle_steps"] >= 0.5:
+        r.append(f"ii: {out['ii_failure_within_10_idle_steps']:.2f} of episodes hit a failure predicate within 10 idle steps")
+    if seq is not None and out.get("iii_scripted_success_through_settle", 0.0) == 0.0:
+        r.append(f"iii: the scripted sequence {seq} never satisfies the success predicate through the settle window")
+    out["pass"] = not r
+    return out
 
 
 @torch.no_grad()

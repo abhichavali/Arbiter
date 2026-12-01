@@ -45,6 +45,7 @@ def main(argv=None) -> int:
     ap.add_argument("--dir", required=True)
     ap.add_argument("--only", nargs="*", default=None)
     ap.add_argument("--skip_train", action="store_true")
+    ap.add_argument("--preflight_only", action="store_true", help="run preflight (also on already-trained skills)")
     ap.add_argument("--recipe_extra", default="", help="smoke only, one string (e.g. \"--teacher_iters 2\")")
     a = ap.parse_args(argv)
     from cove.coevolve.verifier import SonnetVerifier, write_success
@@ -89,6 +90,22 @@ def main(argv=None) -> int:
         row["success_predicate"] = vspec.success
         print("VERIFIED", spec.name, "->", vspec.success, flush=True)
         if a.skip_train:
+            continue
+        # PREFLIGHT (pipeline check, never edits the spec; docs/SKILL_RL_RECIPE_ENV3.md): no learning, 64 envs
+        pf_dir = d / "preflight" / spec.name
+        pf_dir.mkdir(parents=True, exist_ok=True)
+        pcmd = [sys.executable, "-m", "cove.skills.rl.train", "--spec", str(vf), "--out", str(pf_dir), *RECIPE,
+                *a.recipe_extra.split(), "--preflight", "--num_envs", "64"]
+        with open(pf_dir / "preflight.log", "w") as logf:
+            subprocess.run(pcmd, stdout=logf, stderr=subprocess.STDOUT)
+        pf = json.loads((pf_dir / "preflight.json").read_text()) if (pf_dir / "preflight.json").exists() else \
+            {"pass": False, "reasons": ["iv: preflight crashed (see preflight.log)"]}
+        row["preflight"] = pf
+        if not pf.get("pass"):
+            row["outcome"] = "failed_preflight"
+            with open(d / "ledger.jsonl", "a") as fh:
+                fh.write(json.dumps(row, default=str) + "\n")
+            print("FAILED_PREFLIGHT", spec.name, pf.get("reasons"), flush=True)
             continue
         out = d / "train" / spec.name
         t0 = time.time()
