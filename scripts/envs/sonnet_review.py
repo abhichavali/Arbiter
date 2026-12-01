@@ -52,6 +52,7 @@ def main(argv=None) -> int:
     ap.add_argument("--specs", required=True)
     ap.add_argument("--existing", default=None)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--round2", action="store_true", help="order by (likelihood to pass) x (usefulness to the chain)")
     a = ap.parse_args(argv)
     from cove.planner import BudgetLedger, PlannerClient, PlannerConfig
     from cove.skills.spec import SkillSpec
@@ -60,10 +61,18 @@ def main(argv=None) -> int:
         raise SystemExit("ANTHROPIC_API_KEY missing")
     props = [line(SkillSpec.load(f)) for f in sorted(Path(a.specs).glob("*.json"))]
     trained = [line(SkillSpec.load(f)) for f in sorted(Path(a.existing).glob("*.json"))] if a.existing else []
+    system = SYSTEM
+    if a.round2:
+        system = SYSTEM + (
+            " ROUND 2: 'already_trained' lists only the PASSED skills; near-duplicates of them do not count and must be "
+            "dropped or merged. Order the remaining skills by (likelihood to pass the fixed recipe: short, single phase, "
+            "simple end state, start states producible) x (usefulness to completing the four tasks and their recoveries "
+            "as a chain with the passed skills). Include every non-dropped skill in 'order'.")
     cfg = PlannerConfig.from_yaml(effort="medium", max_tokens=8000)
     api = PlannerClient(cfg, BudgetLedger(), purpose="skill_list_review")
     text = json.dumps({"already_trained": trained, "proposed": props}, indent=0)
-    res = api.call([{"type": "text", "text": SYSTEM}], [{"type": "text", "text": text}], SCHEMA, tag="review:lib1")
+    res = api.call([{"type": "text", "text": system}], [{"type": "text", "text": text}], SCHEMA,
+                   tag="review:round2" if a.round2 else "review:lib1")
     out = {"ok": res.ok, "usd": res.usd, "error": res.error, "n_proposed": len(props), "model": cfg.model}
     if res.ok:
         out["review"] = json.loads(res.text)

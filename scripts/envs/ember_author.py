@@ -106,8 +106,10 @@ def job_spend(ledger_path: Path) -> float:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--requests", choices=["pilot", "list", "recovery3", "reauthor"], default="pilot")
+    ap.add_argument("--requests", choices=["pilot", "list", "recovery3", "reauthor", "fromfile"], default="pilot")
     ap.add_argument("--reauthor", nargs="*", default=[], help="spec.json::failure summary (one Ember re-author each)")
+    ap.add_argument("--requests_file", default=None, help="fromfile: Sonnet's request list (sonnet_decompose.py)")
+    ap.add_argument("--context_file", default=None, help="fromfile: factual ledger given to Ember as context")
     ap.add_argument("--per_category", type=int, default=6)
     ap.add_argument("--extra_existing", default=None, help="dir of spec JSONs to show as existing (pilot skills)")
     ap.add_argument("--out", required=True)
@@ -171,16 +173,28 @@ def main(argv=None) -> int:
                     f"(card, params, reward terms/weights, start states, termination, duration). Failure summary: {summ}. "
                     f"Previous spec (author fields only): " + json.dumps({k: v for k, v in json.loads(sp0.to_json()).items()
                                                                           if k not in ("success", "provenance")})))
-    reqs = PILOT if a.requests == "pilot" else REC3 if a.requests == "recovery3" else REA if a.requests == "reauthor" else LIST + [(t + "_2", r + " (second batch: different skills from the "
+    FF = []
+    if a.requests == "fromfile":
+        ctx = Path(a.context_file).read_text() if a.context_file else ""
+        for r in json.loads(Path(a.requests_file).read_text())["requests"]:
+            FF.append((r["name_hint"], f"{TASKS_TEXT}\n\nFACTUAL LEDGER of the library so far (what passed / failed and why):\n"
+                       f"{ctx}\n\nAUTHOR EXACTLY ONE NEW SKILL named {r['name_hint']} (or a close variant): "
+                       f"{r['description']} Its start states should come from: {r['start_from']}. In init_cases "
+                       f"'after', use ONLY these existing skills: scripted reach_above, grasp, lift, carry_above, "
+                       f"place_in, stack_on, release, back_off, retreat_and_hold, upright, regrasp, or the passed RL "
+                       f"skills hover_aligned_for_grasp, hover_over_dest, reapproach_pushed_obj_mid, "
+                       f"grasp_lying_obj_and_lift. Short single phase; simple checkable end state; timeout long enough "
+                       f"for the motion plus a 25-step hold."))
+    reqs = PILOT if a.requests == "pilot" else REC3 if a.requests == "recovery3" else REA if a.requests == "reauthor" else FF if a.requests == "fromfile" else LIST + [(t + "_2", r + " (second batch: different skills from the "
                                                                            "ones already in the library)")
                                                        for t, r in LIST]
-    nper = 1 if a.requests in ("pilot", "reauthor") else 2 if a.requests == "recovery3" else a.per_category
+    nper = 1 if a.requests in ("pilot", "reauthor", "fromfile") else 2 if a.requests == "recovery3" else a.per_category
     for tag, req in reqs:
         spent = job_spend(lp)
         if spent >= JOB_CAP_USD:
             print(f"STOP: OpenRouter spend {spent:.3f} >= {JOB_CAP_USD}")
             break
-        if a.requests == "reauthor":
+        if a.requests in ("reauthor", "fromfile"):
             summ = req
         elif a.requests == "pilot":
             summ = (f"AUTHOR EXACTLY ONE SKILL for this request: {req} Use the scene object names as object params. "
