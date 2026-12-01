@@ -120,6 +120,8 @@ class SkillRLEnv:
         self._delay = np.zeros(B, np.int64)
         self.n_perturb = 0
         self._np_ep = np.zeros(B, np.int64)  # perturbations this episode
+        self._np_push = np.zeros(B, np.int64)  # of which pushes (per-episode diagnosis log only)
+        self._np_bump = np.zeros(B, np.int64)  # of which EE bumps
         self._held_hit = np.zeros(B, bool)  # a perturbation hit while the skill's object was held
         self._forced_at = np.full(B, -1, np.int64)
         self._settle = np.full(B, -1, np.int64)  # >= 0: settling (idle) steps left
@@ -152,6 +154,7 @@ class SkillRLEnv:
         self.phi = np.zeros(B)
         self.timing: dict[str, float] = defaultdict(float)
         self.ep_stats: dict[str, list[float]] = defaultdict(list)
+        self.ep_log: list[dict] | None = None  # per-episode records (diagnosis only; None = off, no effect)
         self._st: SimState | None = None
         self._stt: dict[str, torch.Tensor] | None = None
         self.reset_envs(np.arange(B))
@@ -218,6 +221,8 @@ class SkillRLEnv:
             self._abuf[:, tid] = 0.0
             self._delay[ids] = self.rng.integers(0, self.robust.max_delay + 1, size=len(ids))
             self._np_ep[ids] = 0
+            self._np_push[ids] = 0
+            self._np_bump[ids] = 0
             self._held_hit[ids] = False
             self._settle[ids] = -1
             if self.robust.forced_perturb:
@@ -356,6 +361,28 @@ class SkillRLEnv:
                 if self.robust.perturb_prob > 0 or self.robust.forced_perturb:
                     self.ep_stats[f"perturbations/{sk}"].append(float(self._np_ep[e]))
                     self.ep_stats[f"fail_released/{sk}"].append(float((not ok[e]) and self._held_hit[e]))
+                if self.ep_log is not None:
+                    o = self.names[int(self.obj[e])]
+                    sub = st.subset([int(e)]) if hasattr(st, "subset") else None
+                    def _q(expr, _sub=sub, _e=int(e)):
+                        try:
+                            if _sub is not None:
+                                return bool(success([expr], _sub, self.scene)[0])
+                            return bool(success([expr] * self.num_envs, st, self.scene)[_e])
+                        except Exception:  # noqa: BLE001
+                            return None
+                    case = self.bank.cases[int(self.case[e])]
+                    self.ep_log.append({
+                        "skill": sk, "ok": bool(ok[e]), "failed": bool(failed[e]), "timeout": bool(timeout[e]),
+                        "length": int(t_np[e]), "n_perturb": int(self._np_ep[e]) if hasattr(self, "_np_ep") else 0,
+                        "n_push": int(self._np_push[e]) if hasattr(self, "_np_push") else 0,
+                        "n_bump": int(self._np_bump[e]) if hasattr(self, "_np_bump") else 0,
+                        "delay": int(self._delay[e]) if hasattr(self, "_delay") else 0,
+                        "held_hit": bool(self._held_hit[e]) if hasattr(self, "_held_hit") else False,
+                        "case": int(self.case[e]), "case_disturb": getattr(case.disturb, "kind", None),
+                        "end_holding": _q(f"holding({o})"), "end_tipped": _q(f"tipped({o})"),
+                        "end_present": _q(f"present({o})"),
+                        "failure_fired": [f for f in self.failure[e] if _q(f)] if failed[e] else []})
             self.reset_envs(d_ids)
             st, stt = self._st, self._stt
         self._st, self._stt = st, stt
@@ -417,6 +444,10 @@ class SkillRLEnv:
                 d = Disturbance("ee_bump", None, float(self.rng.uniform(*self.robust.bump_mag)))
             self.sim.disturb(d, [int(e)])
             self._np_ep[e] += 1
+            if push:
+                self._np_push[e] += 1
+            else:
+                self._np_bump[e] += 1
             self._held_hit[e] |= bool(held[e])
         self.n_perturb += len(hit)
 

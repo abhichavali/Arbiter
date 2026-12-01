@@ -112,6 +112,7 @@ def parse(argv=None) -> argparse.Namespace:
     ap.add_argument("--preflight", action="store_true", help="pipeline check only (no learning): preflight.json")
     ap.add_argument("--preflight_per_case", type=int, default=16)
     ap.add_argument("--preflight_steps", type=int, default=300)
+    ap.add_argument("--episode_log", default=None, help="with --rescore: per-episode eval records -> this JSON")
     ap.add_argument("--rescore", action="store_true",
                     help="no training: load <out>/policy.pt's student and re-run the evaluation into eval_v2.json")
     ap.add_argument("--early_stop", type=float, default=0.0,
@@ -410,13 +411,19 @@ def main(argv=None) -> dict[str, Any]:
                                     max_restores_per_step=a.max_restores_per_step,
                                     specs={s: specs[s] for s in skills},
                                     robust=RobustConfig.eval_nominal_env3() if a.robust != "off" else None)
+                if a.episode_log:
+                    ev_env.ep_log = []
                 ev = evaluate_student(ev_env, student, n_ev)
                 if a.robust != "off":  # same held-out bank, perturbed condition (corrected eval, recipe doc)
                     ev_p = SkillRLEnv(sim, cards, ev_bank, spec, device=dev, history=H, seed=a.seed + 2,
                                       max_restores_per_step=a.max_restores_per_step,
                                       specs={s: specs[s] for s in skills},
                                       robust=RobustConfig.eval_perturbed_env3())
+                    if a.episode_log:
+                        ev_p.ep_log = []
                     evp = evaluate_student(ev_p, student, n_ev)
+                    if a.episode_log:  # diagnosis only (boss 2026-12-01): per-episode records, no effect on scores
+                        Path(a.episode_log).write_text(json.dumps({"nominal": ev_env.ep_log, "perturbed": ev_p.ep_log}))
                     ev = {"nominal": ev, "perturbed": evp, "tiers": {}}
                     for sk in skills:  # fixed bars (docs/SKILL_RL_RECIPE_ENV3.md)
                         nom = ev["nominal"]["success"].get(sk, float("nan"))
