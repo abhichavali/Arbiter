@@ -106,7 +106,8 @@ def job_spend(ledger_path: Path) -> float:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--requests", choices=["pilot", "list", "recovery3"], default="pilot")
+    ap.add_argument("--requests", choices=["pilot", "list", "recovery3", "reauthor"], default="pilot")
+    ap.add_argument("--reauthor", nargs="*", default=[], help="spec.json::failure summary (one Ember re-author each)")
     ap.add_argument("--per_category", type=int, default=6)
     ap.add_argument("--extra_existing", default=None, help="dir of spec JSONs to show as existing (pilot skills)")
     ap.add_argument("--out", required=True)
@@ -159,16 +160,29 @@ def main(argv=None) -> int:
             ("recovery3b", "recovery skills: (1) stand a tipped-over (lying) cup, glass or bottle back upright on the "
              "counter and let go of it; (2) after an end-effector bump while holding an object, re-centre the held "
              "object over its destination and hold it steady")]
-    reqs = PILOT if a.requests == "pilot" else REC3 if a.requests == "recovery3" else LIST + [(t + "_2", r + " (second batch: different skills from the "
+    REA = []
+    for item in a.reauthor:
+        f, summ = item.split("::", 1)
+        from cove.skills.spec import SkillSpec
+
+        sp0 = SkillSpec.load(f)
+        REA.append((f"reauthor:{sp0.name}", f"RE-AUTHOR the skill below after it FAILED training under the fixed recipe. "
+                    f"Keep its intent, give it a NEW name ending in _r1, and change what you think caused the failure "
+                    f"(card, params, reward terms/weights, start states, termination, duration). Failure summary: {summ}. "
+                    f"Previous spec (author fields only): " + json.dumps({k: v for k, v in json.loads(sp0.to_json()).items()
+                                                                          if k not in ("success", "provenance")})))
+    reqs = PILOT if a.requests == "pilot" else REC3 if a.requests == "recovery3" else REA if a.requests == "reauthor" else LIST + [(t + "_2", r + " (second batch: different skills from the "
                                                                            "ones already in the library)")
                                                        for t, r in LIST]
-    nper = 1 if a.requests == "pilot" else 2 if a.requests == "recovery3" else a.per_category
+    nper = 1 if a.requests in ("pilot", "reauthor") else 2 if a.requests == "recovery3" else a.per_category
     for tag, req in reqs:
         spent = job_spend(lp)
         if spent >= JOB_CAP_USD:
             print(f"STOP: OpenRouter spend {spent:.3f} >= {JOB_CAP_USD}")
             break
-        if a.requests == "pilot":
+        if a.requests == "reauthor":
+            summ = req
+        elif a.requests == "pilot":
             summ = (f"AUTHOR EXACTLY ONE SKILL for this request: {req} Use the scene object names as object params. "
                     "Start states may run existing library skills first ('after'). The skill will be trained by RL "
                     "with robustness randomisation; keep the card concrete about the end state.")
