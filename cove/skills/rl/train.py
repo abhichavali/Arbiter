@@ -112,7 +112,9 @@ def parse(argv=None) -> argparse.Namespace:
     ap.add_argument("--preflight", action="store_true", help="pipeline check only (no learning): preflight.json")
     ap.add_argument("--preflight_per_case", type=int, default=16)
     ap.add_argument("--preflight_steps", type=int, default=300)
-    ap.add_argument("--episode_log", default=None, help="with --rescore: per-episode eval records -> this JSON")
+    ap.add_argument("--episode_log", default="auto", help="per-episode eval records -> this JSON ('auto' = "
+                    "<out>/episodes.json, or episodes_v2.json with --rescore; 'off' disables). Boss 2026-12-01: on "
+                    "for every eval from now on (diagnosis only, no effect on scores)")
     ap.add_argument("--rescore", action="store_true",
                     help="no training: load <out>/policy.pt's student and re-run the evaluation into eval_v2.json")
     ap.add_argument("--early_stop", type=float, default=0.0,
@@ -351,6 +353,10 @@ def main(argv=None) -> dict[str, Any]:
 
     obs = env.get_observations()
     status = "done"
+    if a.episode_log == "off":
+        a.episode_log = None
+    elif a.episode_log == "auto":
+        a.episode_log = str(out / ("episodes_v2.json" if a.rescore else "episodes.json"))
     if a.rescore:
         ck0 = torch.load(out / "policy.pt", map_location=dev, weights_only=False)
         student.load_state_dict(ck0["student"])
