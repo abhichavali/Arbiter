@@ -70,6 +70,11 @@ def main(argv=None) -> int:
             if anthropic_spend(lp) >= ANTHROPIC_JOB_CAP:
                 raise SystemExit("Anthropic job cap reached")
             writer = SonnetVerifier(ledger=ledger)
+            # env 3 robot (the class text says Franka; predicate semantics unchanged); applied to every env-3 skill
+            # verified after the pilot (the 3 pilot skills were verified with the original text)
+            writer.SYSTEM = SonnetVerifier.SYSTEM.replace(
+                "(a Franka arm at a kitchen counter)",
+                "(a humanoid's left arm with a parallel-jaw gripper at a kitchen counter)")
             res = write_success(spec, writer, info, max_retries=2)
             row["verify"] = {"usd": res.usd, "attempts": res.attempts, "same_model": res.same_model,
                              "ok": res.spec is not None}
