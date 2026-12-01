@@ -232,7 +232,8 @@ def main(argv=None) -> dict[str, Any]:
         specs[s_] = _dc2.replace(specs[s_], init_sampler=_dc2.replace(ini, cases=new_cases))
     if substituted:
         (out / "prefix_substitutions.json").write_text(json.dumps(sorted(set(substituted))))
-    cards.update({s: specs[s].to_card() for s in skills}) = Path(a.bank_path) if a.bank_path else out / "start_bank.pkl"
+    cards.update({s: specs[s].to_card() for s in skills})
+    bank_path = Path(a.bank_path) if a.bank_path else out / "start_bank.pkl"
     t0 = time.time()
     dprob = conf.get("start_bank", {}).get("from_disturbed", 0.3)
 
