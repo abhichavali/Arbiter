@@ -425,8 +425,12 @@ def main(argv=None) -> dict[str, Any]:
 
 
 # scripted equivalents for preflight check (iii): closest scripted sequence by skill-name keyword (first match)
+# (fixed 2026-12-01 after the retro preflight: "lift_clear_of_placed_obj" matched "place" first, and
+# "recover_tipped_and_place..." mapped to upright alone; keyword order is now specific-before-generic)
 SCRIPTED_EQUIV = [("retreat", ["retreat_and_hold"]), ("reapproach", ["reach_above"]), ("hover", ["reach_above"]),
-                  ("approach", ["reach_above"]), ("regrasp", ["regrasp"]), ("lying", ["grasp", "lift"]),
+                  ("approach", ["reach_above"]), ("regrasp", ["regrasp"]), ("lift_clear", ["release", "back_off"]),
+                  ("recover_tipped_and_place", ["upright", "grasp", "lift", "carry_above", "place_in"]),
+                  ("lying", ["grasp", "lift"]),
                   ("tipped", ["upright"]), ("pick_and_place", ["grasp", "lift", "carry_above", "place_in"]),
                   ("grasp", ["grasp", "lift"]), ("carry", ["carry_above"]), ("recenter", ["carry_above"]),
                   ("place", ["carry_above", "place_in"]), ("lift_clear", ["release", "back_off"]),
