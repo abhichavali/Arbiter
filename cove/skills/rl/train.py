@@ -193,16 +193,27 @@ def main(argv=None) -> dict[str, Any]:
 
         from cove.skills.rl.skill import RLSkill
 
-        mapping = {}
+        mapping, rl_defaults = {}, {}
         for item in a.rl_prefix.split(","):
             src, rest = item.split("=", 1)
             rl_name, ck = rest.split(":", 1)
             mapping[src.strip()] = rl_name.strip()
             rs = RLSkill(ck, rl_name.strip(), device=dev)
             teacher_lib.admit(rs.card, (lambda c=ck, n=rl_name.strip(): RLSkill(c, n, device=dev)))
+            # the RL skill's own param defaults (from its spec next to the checkpoint, else the ParamSpec midpoint)
+            # fill params the scripted predecessor's step did not carry (e.g. hover 'height')
+            dfl = {}
+            spf = Path(ck).parent.parent.parent / "specs" / f"{rl_name.strip()}.json"
+            if spf.exists():
+                dfl = dict(json.loads(spf.read_text()).get("param_defaults") or {})
+            for ps in rs.card.params:
+                if ps.type == "float" and ps.name not in dfl and ps.lo is not None and ps.hi is not None:
+                    dfl[ps.name] = 0.5 * (ps.lo + ps.hi)
+            rl_defaults[rl_name.strip()] = dfl
         for s_ in skills:
             ini = specs[s_].init_sampler
-            cases = [_dc.replace(c, after=[(mapping.get(n, n), p) for n, p in c.after]) for c in ini.cases]
+            cases = [_dc.replace(c, after=[(mapping.get(n, n), {**rl_defaults.get(mapping.get(n, n), {}), **p})
+                                           for n, p in c.after]) for c in ini.cases]
             specs[s_] = _dc.replace(specs[s_], init_sampler=_dc.replace(ini, cases=cases))
         src_rec = {s_: [[n for n, _ in c.after] for c in specs[s_].init_sampler.cases] for s_ in skills}
         (out / "bank_source.json").write_text(json.dumps({"mapping": mapping, "case_prefixes": src_rec}, indent=1))
