@@ -203,8 +203,36 @@ def main(argv=None) -> dict[str, Any]:
             specs[s_] = _dc.replace(specs[s_], init_sampler=_dc.replace(ini, cases=cases))
         src_rec = {s_: [[n for n, _ in c.after] for c in specs[s_].init_sampler.cases] for s_ in skills}
         (out / "bank_source.json").write_text(json.dumps({"mapping": mapping, "case_prefixes": src_rec}, indent=1))
-    cards.update({s: specs[s].to_card() for s in skills})
-    bank_path = Path(a.bank_path) if a.bank_path else out / "start_bank.pkl"
+    # predecessors an author referenced that have no PASSED version available (failed / dropped / not yet trained):
+    # replaced by their scripted equivalents, uniformly, and recorded (boss rule 3: scripted only where no passed RL
+    # predecessor exists)
+    SUBST = {"grasp_and_lift": [("grasp", "obj"), ("lift", "obj")],
+             "hover_aligned_for_grasp": [("reach_above", "obj")],
+             "place_at_destination": [("carry_above", "obj+dest"), ("place_in", "obj+dest")],
+             "grasp_low_cup_or_box_and_lift": [("grasp", "obj"), ("lift", "obj")],
+             "grasp_tall_cylinder_and_lift": [("grasp", "obj"), ("lift", "obj")],
+             "grasp_box_by_long_sides_and_lift": [("grasp", "obj"), ("lift", "obj")]}
+    import dataclasses as _dc2
+
+    substituted = []
+    for s_ in skills:
+        ini = specs[s_].init_sampler
+        new_cases = []
+        for c in ini.cases:
+            after = []
+            for n, p in c.after:
+                if n in teacher_lib or n not in SUBST:
+                    after.append((n, p))
+                    continue
+                for sn, keys in SUBST[n]:
+                    pp = {"obj": p.get("obj")} if keys == "obj" else {"obj": p.get("obj"), "dest": p.get("dest")}
+                    after.append((sn, {k: v for k, v in pp.items() if v is not None}))
+                substituted.append(n)
+            new_cases.append(_dc2.replace(c, after=after))
+        specs[s_] = _dc2.replace(specs[s_], init_sampler=_dc2.replace(ini, cases=new_cases))
+    if substituted:
+        (out / "prefix_substitutions.json").write_text(json.dumps(sorted(set(substituted))))
+    cards.update({s: specs[s].to_card() for s in skills}) = Path(a.bank_path) if a.bank_path else out / "start_bank.pkl"
     t0 = time.time()
     dprob = conf.get("start_bank", {}).get("from_disturbed", 0.3)
 
