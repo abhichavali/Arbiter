@@ -427,8 +427,11 @@ def main(argv=None) -> dict[str, Any]:
 # scripted equivalents for preflight check (iii): closest scripted sequence by skill-name keyword (first match)
 # (fixed 2026-12-01 after the retro preflight: "lift_clear_of_placed_obj" matched "place" first, and
 # "recover_tipped_and_place..." mapped to upright alone; keyword order is now specific-before-generic)
-SCRIPTED_EQUIV = [("retreat", ["retreat_and_hold"]), ("reapproach", ["reach_above"]), ("hover", ["reach_above"]),
+SCRIPTED_EQUIV = [("close_on", ["grasp"]), ("retreat", ["retreat_and_hold"]), ("reapproach", ["reach_above"]),
+                  ("hover", ["reach_above"]),
                   ("approach", ["reach_above"]), ("regrasp", ["regrasp"]), ("lift_clear", ["release", "back_off"]),
+                  ("release_and_open", ["release"]), ("lower_held", ["place_in"]),
+                  ("regain_grip", ["regrasp", "lift"]),
                   ("recover_tipped_and_place", ["upright", "grasp", "lift", "carry_above", "place_in"]),
                   ("lying", ["grasp", "lift"]),
                   ("tipped", ["upright"]), ("pick_and_place", ["grasp", "lift", "carry_above", "place_in"]),
@@ -510,8 +513,10 @@ def preflight(sim, teacher_lib, sp, bank, steps: int) -> dict[str, Any]:
             for i in idx:
                 d = {kk: vv for kk, vv in params[i].items()}
                 pp.append({p.name: d[p.name] for p in sk.card.params if p.name in d})
+            # stop_on_done=False: each scripted skill runs to its own target (its done_when may sit below the Sonnet
+            # predicate's thresholds, e.g. lift's lifted(obj,0.08) vs lifted(obj,0.10); fixed 2026-12-01)
             run_skill(sim, sk, ids, pp, perception=None if sk.privileged else per,
-                      max_steps=min(steps, sk.card.max_steps))
+                      max_steps=min(steps, sk.card.max_steps), stop_on_done=False, stop_on_skill_end=True)
         held = check(succ_t, sim.state())
         for _ in range(25):  # settle window
             sim.step(idle_actions(sim.state()))

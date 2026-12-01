@@ -74,7 +74,8 @@ class StartBank:
 def build_bank(sim: SimBackend, teacher: SkillLibrary, cases: Sequence[StartCase], per_case: int,
                seed0: int = 0, truncate_prob: float = 0.3, disturb_prob: float = 0.3,
                rng: np.random.Generator | None = None,
-               preconditions: dict[str, str] | None = None) -> StartBank:
+               preconditions: dict[str, str] | None = None,
+               param_defaults: dict[str, dict] | None = None) -> StartBank:
     """For each case: reset with fresh seeds, run the scripted prefix (the last prefix chunk is
     interrupted at a random step with ``truncate_prob``), apply the case's disturbance and/or a
     random one (``disturb_prob``), keep envs whose precondition holds, snapshot them."""
@@ -85,7 +86,8 @@ def build_bank(sim: SimBackend, teacher: SkillLibrary, cases: Sequence[StartCase
     seed = seed0
     for ci, case in enumerate(cases):
         pre = (preconditions or {}).get(case.skill)
-        pre_t = format_template(pre if pre is not None else teacher.card(case.skill).precondition, case.params)
+        cp = {**(param_defaults or {}).get(case.skill, {}), **case.params}
+        pre_t = format_template(pre if pre is not None else teacher.card(case.skill).precondition, cp)
         tries = 0
         while len(bank.snaps[ci]) < per_case and tries < 4 * per_case // B + 4:
             tries += 1
@@ -127,7 +129,8 @@ def bank_for_specs(sim: SimBackend, teacher: SkillLibrary, specs: Sequence[Any],
         ini = sp.init_sampler
         b = build_bank(sim, teacher, ini.start_cases(sp.name), per_case, seed0=seed0 + 100_003 * k,
                        truncate_prob=ini.interrupt_prob, disturb_prob=ini.disturb_prob, rng=rng,
-                       preconditions={sp.name: ini.condition})
+                       preconditions={sp.name: ini.condition},
+                       param_defaults={sp.name: dict(getattr(sp, "param_defaults", {}) or {})})
         out.cases += b.cases
         out.snaps += b.snaps
         out.weights += [float(c.weight) for c in ini.cases]
