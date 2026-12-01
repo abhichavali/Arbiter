@@ -106,7 +106,7 @@ def job_spend(ledger_path: Path) -> float:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--requests", choices=["pilot", "list"], default="pilot")
+    ap.add_argument("--requests", choices=["pilot", "list", "recovery3"], default="pilot")
     ap.add_argument("--per_category", type=int, default=6)
     ap.add_argument("--extra_existing", default=None, help="dir of spec JSONs to show as existing (pilot skills)")
     ap.add_argument("--out", required=True)
@@ -153,10 +153,16 @@ def main(argv=None) -> int:
         for f in sorted(Path(a.extra_existing).glob("*.json")):
             cards.append(SkillSpec.load(f).to_card())
     existing = {c.name for c in cards}
-    reqs = PILOT if a.requests == "pilot" else LIST + [(t + "_2", r + " (second batch: different skills from the "
+    REC3 = [("recovery3a", "recovery skills: (1) regrasp an object that slipped out of the gripper and now lies or stands "
+             "on the counter, ending with it held and lifted; (2) retreat: move the gripper up and away to a safe "
+             "pose above the counter, holding nothing"),
+            ("recovery3b", "recovery skills: (1) stand a tipped-over (lying) cup, glass or bottle back upright on the "
+             "counter and let go of it; (2) after an end-effector bump while holding an object, re-centre the held "
+             "object over its destination and hold it steady")]
+    reqs = PILOT if a.requests == "pilot" else REC3 if a.requests == "recovery3" else LIST + [(t + "_2", r + " (second batch: different skills from the "
                                                                            "ones already in the library)")
                                                        for t, r in LIST]
-    nper = 1 if a.requests == "pilot" else a.per_category
+    nper = 1 if a.requests == "pilot" else 2 if a.requests == "recovery3" else a.per_category
     for tag, req in reqs:
         spent = job_spend(lp)
         if spent >= JOB_CAP_USD:
