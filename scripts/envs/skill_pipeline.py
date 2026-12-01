@@ -1,4 +1,5 @@
-"""Env-3 skill pipeline on the box: VERIFY (Sonnet 5.5 writes success, fresh context, whitelisted request) ->
+"""Env-3 skill pipeline on the box: (VERIFIED spec required; since 2026-12-01 20:50 UTC no verifier call is made
+here: Sonnet predicates were written earlier, Ember predicates are written locally and signed off by the boss) ->
 TRAIN (the fixed recipe, docs/SKILL_RL_RECIPE_ENV3.md) -> SCORE (verifier predicate, nominal + perturbed, tiers).
 Every spec, verdict and outcome is appended to <dir>/ledger.jsonl (passed / failed / unverified / error).
 
@@ -45,49 +46,39 @@ def main(argv=None) -> int:
     ap.add_argument("--dir", required=True)
     ap.add_argument("--only", nargs="*", default=None)
     ap.add_argument("--skip_train", action="store_true")
-    ap.add_argument("--preflight_only", action="store_true", help="run preflight (also on already-trained skills)")
+    ap.add_argument("--preflight_only", action="store_true", help="preflight only, no training (Ember predicates "
+                    "awaiting boss sign-off)")
+    ap.add_argument("--verified_dir", default=None, help="where verified specs are read (default <dir>/verified)")
     ap.add_argument("--recipe_extra", default="", help="smoke only, one string (e.g. \"--teacher_iters 2\")")
     a = ap.parse_args(argv)
-    from cove.coevolve.verifier import SonnetVerifier, write_success
     from cove.envs.scenes import get_scene
-    from cove.planner import BudgetLedger
     from cove.skills.spec import SkillSpec
 
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        raise SystemExit("ANTHROPIC_API_KEY missing from the environment: stop and tell the boss")
     d = Path(a.dir)
     (d / "verified").mkdir(parents=True, exist_ok=True)
     (d / "train").mkdir(parents=True, exist_ok=True)
-    ledger = BudgetLedger()
-    lp = Path(ledger.cfg.ledger_path)
     info = get_scene("kitchen").scene_info()
+    vdir = Path(a.verified_dir) if a.verified_dir else d / "verified"
     for f in sorted((d / "specs").glob("*.json")):
         spec = SkillSpec.load(f)
         if a.only and spec.name not in a.only:
             continue
         row = {"skill": spec.name, "spec": str(f), "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "card": spec.card}
-        vf = d / "verified" / f"{spec.name}.json"
+        vf = vdir / f"{spec.name}.json"
         if not vf.exists():
-            if anthropic_spend(lp) >= ANTHROPIC_JOB_CAP:
-                raise SystemExit("Anthropic job cap reached")
-            writer = SonnetVerifier(ledger=ledger)
-            # env 3 robot (the class text says Franka; predicate semantics unchanged); applied to every env-3 skill
-            # verified after the pilot (the 3 pilot skills were verified with the original text)
-            writer.SYSTEM = SonnetVerifier.SYSTEM.replace(
-                "(a Franka arm at a kitchen counter)",
-                "(a humanoid's left arm with a parallel-jaw gripper at a kitchen counter)")
-            res = write_success(spec, writer, info, max_retries=2)
-            row["verify"] = {"usd": res.usd, "attempts": res.attempts, "same_model": res.same_model,
-                             "ok": res.spec is not None}
-            if res.spec is None:
-                row["outcome"] = "unverified"
-                with open(d / "ledger.jsonl", "a") as fh:
-                    fh.write(json.dumps(row, default=str) + "\n")
-                print("UNVERIFIED", spec.name, flush=True)
-                continue
-            res.spec.save(vf)
+            # boss 2026-12-01 20:50 UTC: Anthropic credits exhausted -> NO verifier call from the box. Predicates are
+            # written locally (Sonnet earlier, Ember now) and an Ember predicate trains only after boss sign-off.
+            row["outcome"] = "held_no_verified_predicate"
+            with open(d / "ledger.jsonl", "a") as fh:
+                fh.write(json.dumps(row, default=str) + "\n")
+            print("HELD (no verified predicate; no verifier call made)", spec.name, flush=True)
+            continue
         vspec = SkillSpec.load(vf)
         row["success_predicate"] = vspec.success
+        _pv = vspec.provenance.get("success") if isinstance(vspec.provenance, dict) else None
+        _vm = str(getattr(_pv, "model", "") or "")
+        row["verifier_model"] = _vm or "claude-sonnet-5-5"
+        row["verified_file"] = str(vf)
         print("VERIFIED", spec.name, "->", vspec.success, flush=True)
         if a.skip_train:
             continue
@@ -106,6 +97,12 @@ def main(argv=None) -> int:
             with open(d / "ledger.jsonl", "a") as fh:
                 fh.write(json.dumps(row, default=str) + "\n")
             print("FAILED_PREFLIGHT", spec.name, pf.get("reasons"), flush=True)
+            continue
+        if a.preflight_only:  # Ember predicate awaiting boss sign-off: preflight result only, no training
+            row["outcome"] = "preflight_passed_pending_signoff"
+            with open(d / "ledger.jsonl", "a") as fh:
+                fh.write(json.dumps(row, default=str) + "\n")
+            print("PREFLIGHT_PASSED (pending sign-off)", spec.name, flush=True)
             continue
         out = d / "train" / spec.name
         t0 = time.time()
