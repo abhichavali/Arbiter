@@ -31,6 +31,9 @@ def main(argv=None) -> int:
     ap.add_argument("--conds", nargs="*", default=["nominal", "perturbed"])
     ap.add_argument("--cam", choices=["overview", "shelf"], default="overview")
     ap.add_argument("--skills", default=None, help="name=policy.pt,... overrides of the chain policies")
+    ap.add_argument("--chain", default=None,
+                    help="explicit chain, comma list of rl:<skill>:<policy.pt> or scr:<scripted skill> (scripted run on "
+                         "noisy perception, round-two library); default = the 3 pilot RL skills")
     a = ap.parse_args(argv)
     from cove.core.predicates import check_batch
     from cove.core.types import Disturbance
@@ -64,6 +67,22 @@ def main(argv=None) -> int:
         cam_eye = np.tile(np.asarray(eye, float), (B, 1))
         cam_q = np.tile(q, (B, 1))
     over = dict(x.split("=", 1) for x in a.skills.split(",")) if a.skills else {}
+    explicit = None
+    if a.chain:
+        from cove.data.cli import load_library
+
+        slib = load_library("cove.skills.round2_library:library_upright_trained", False)
+        explicit = [tuple(x.split(":", 2)) for x in a.chain.split(",")]
+        res["chain"] = a.chain.split(",")
+
+    def scripted_params(name, o, dd, task):
+        if name in ("carry_above", "place_in"):
+            return {"obj": o, "dest": dd}
+        if name == "stack_on":
+            return {"obj": o, "base": dd}
+        if name == "lift":
+            return {"obj": o, "height": 0.12}
+        return {"obj": o}
     for cond in a.conds:
         for ti, task in enumerate(a.tasks):
             obj, dest = TASKS[task]
@@ -89,10 +108,29 @@ def main(argv=None) -> int:
 
             stage_ok = []
             t0 = time.time()
-            for name, pf in chain:
-                sk = RLSkill(over.get(name, P / name / "policy.pt"), name, device="cuda:0")
-                r = run_skill(sim, sk, ids, pf(obj, dest), perception=per, on_step=on_step)
-                stage_ok.append(float(r.success.mean()))
+            if explicit is None:
+                for name, pf in chain:
+                    sk = RLSkill(over.get(name, P / name / "policy.pt"), name, device="cuda:0")
+                    r = run_skill(sim, sk, ids, pf(obj, dest), perception=per, on_step=on_step)
+                    stage_ok.append(float(r.success.mean()))
+            else:
+                for item in explicit:
+                    if item[0] == "rl":
+                        name = item[1]
+                        sk = RLSkill(item[2], name, device="cuda:0")
+                        pp = {"obj": obj}
+                        if any(p.name == "dest" for p in sk.card.params):
+                            pp["dest"] = dest
+                        if any(p.name == "height" for p in sk.card.params):
+                            pp["height"] = 0.06
+                    else:
+                        name = item[1]
+                        if name == "place_in" and task == "stack_lunchboxes":
+                            name = "stack_on"
+                        sk = slib.make(name)
+                        pp = scripted_params(name, obj, dest, task)
+                    r = run_skill(sim, sk, ids, pp, perception=per, on_step=on_step)
+                    stage_ok.append(float(r.success.mean()))
             idle = np.zeros((B, 7))
             for _ in range(25):
                 st = sim.state()
@@ -112,7 +150,8 @@ def main(argv=None) -> int:
             held = check_batch("holding(any)", st, info)[1:]
             res["tasks"].setdefault(task, {})[cond] = {
                 "task_success": float(ok.mean()), "n_success": int(ok.sum()), "n": int(len(ok)),
-                "stage_done_rates": dict(zip([c for c, _ in chain], stage_ok)),
+                "stage_done_rates": dict(zip([c for c, _ in chain] if explicit is None else
+                                             [":".join(x[:2]) for x in explicit], stage_ok)),
                 "still_holding_at_end": int(held.sum()), "perturbations": n_pert[0],
                 "seconds": round(time.time() - t0, 1),
                 "per_env_success_first_video_envs": [bool(x) for x in ok[:a.video]]}
