@@ -54,8 +54,13 @@ def reading(p: Path) -> tuple[float, list[float]]:
     return _READ[p]
 
 
+_SRC: list[Path] = []  # labels dir: relative frames_path values resolve against it (env-3 data, 2026-12-02 fix)
+
+
 def proprio_for(row: dict) -> dict | None:
     fp = Path(row["frames_path"])
+    if not fp.is_absolute() and _SRC:
+        fp = (_SRC[0] / fp).resolve()
     parts = fp.parts
     i = len(parts) - 1 - parts[::-1].index("frames")
     root, ep, sid = Path(*parts[:i]), parts[i + 1], fp.stem
@@ -77,6 +82,7 @@ def proprio_for(row: dict) -> dict | None:
 def main(argv=None) -> None:
     a = argv or sys.argv[1:]
     src, dst = Path(a[0]), Path(a[1])
+    _SRC[:] = [src.resolve()]
     dst.mkdir(parents=True, exist_ok=True)
     for split in ("train", "val", "test"):
         f = src / f"{split}.jsonl"

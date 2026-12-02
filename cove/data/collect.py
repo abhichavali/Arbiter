@@ -263,6 +263,18 @@ class Collector:
                 if tick - ep.disturb_tick < 60:
                     continue  # wait until something is held
                 kind = "push"
+            if kind == "push_after_hover":  # env-3 Arbiter stage: push the task object once the open hand hovers over it
+                tobj = next((p.get("obj") for _, p in ep.ctx.plan if p.get("obj")), None)
+                over = tobj is not None and bool(check_batch(f"above(ee,{tobj},0.02)", sub, self.scene)[0])
+                if (not over or holding) and tick - ep.disturb_tick < 60:
+                    continue
+                d = Disturbance("push", tobj, float(ep.rng.uniform(0.5, 1.5)))
+                self.sim.disturb(d, [e])
+                ep.events.append((t, to_jsonable(d)))
+                ep.disturbance = kind
+                ep.disturbed_until = tick + c.disturbed_window_ticks
+                any_ = True
+                continue
             d = self._sample_disturbance(ep, kind, sub)
             self.sim.disturb(d, [e])
             ep.events.append((t, to_jsonable(d)))
