@@ -118,6 +118,10 @@ def parse(argv=None) -> argparse.Namespace:
     ap.add_argument("--episode_log", default="auto", help="per-episode eval records -> this JSON ('auto' = "
                     "<out>/episodes.json, or episodes_v2.json with --rescore; 'off' disables). Boss 2026-12-01: on "
                     "for every eval from now on (diagnosis only, no effect on scores)")
+    ap.add_argument("--eval_variant", choices=["v2", "noslip"], default="v2",
+                    help="with --rescore: 'noslip' runs ONLY the secondary eval_v3_noslip variant (writes "
+                         "eval_v3_noslip.json + episodes_v3_noslip.json; never eval.json / eval_v2.json). Training runs "
+                         "write eval_v3_noslip.json alongside the official eval automatically")
     ap.add_argument("--rescore", action="store_true",
                     help="no training: load <out>/policy.pt's student and re-run the evaluation into eval_v2.json")
     ap.add_argument("--early_stop", type=float, default=0.0,
@@ -436,35 +440,54 @@ def main(argv=None) -> dict[str, Any]:
             torch.save(payload(final=True), out / "policy.pt")
         n_ev = a.eval_episodes if a.eval_episodes is not None else (8 if smoke else conf.get("eval_episodes", 512))
         if n_ev > 0 and dag is not None:
-            t_ev = time.time()
-            ev_bank = make_bank(20_000 + a.seed, max(2, per_case // 4))
-            if ev_bank.nonempty().any():
-                ev_env = SkillRLEnv(sim, cards, ev_bank, spec, device=dev, history=H, seed=a.seed + 1,
-                                    max_restores_per_step=a.max_restores_per_step,
-                                    specs={s: specs[s] for s in skills},
-                                    robust=RobustConfig.eval_nominal_env3() if a.robust != "off" else None)
-                if a.episode_log:
-                    ev_env.ep_log = []
-                ev = evaluate_student(ev_env, student, n_ev)
-                if a.robust != "off":  # same held-out bank, perturbed condition (corrected eval, recipe doc)
-                    ev_p = SkillRLEnv(sim, cards, ev_bank, spec, device=dev, history=H, seed=a.seed + 2,
-                                      max_restores_per_step=a.max_restores_per_step,
-                                      specs={s: specs[s] for s in skills},
-                                      robust=RobustConfig.eval_perturbed_env3())
-                    if a.episode_log:
-                        ev_p.ep_log = []
-                    evp = evaluate_student(ev_p, student, n_ev)
-                    if a.episode_log:  # diagnosis only (boss 2026-12-01): per-episode records, no effect on scores
-                        Path(a.episode_log).write_text(json.dumps({"nominal": ev_env.ep_log, "perturbed": ev_p.ep_log}))
-                    ev = {"nominal": ev, "perturbed": evp, "tiers": {}}
-                    for sk in skills:  # fixed bars (docs/SKILL_RL_RECIPE_ENV3.md)
-                        nom = ev["nominal"]["success"].get(sk, float("nan"))
-                        per = evp["success"].get(sk, float("nan"))
-                        ev["tiers"][sk] = {"nominal": nom, "perturbed": per, "pass": bool(per >= 0.60),
-                                           "robust": bool(per >= 0.80 and nom >= 0.90)}
-            ev["seconds"] = time.time() - t_ev
-            ledger.tick("eval", skills=list(skills), backend=a.backend, num_envs=N)
-            (out / ("eval_v2.json" if a.rescore else "eval.json")).write_text(json.dumps(ev, indent=1))
+            def run_eval(bank_seed: int, seed_off: int, pert_robust, log_path):
+                """Nominal + perturbed eval on one fresh bank; returns the eval dict (tiers on the fixed bars)."""
+                t_ev = time.time()
+                ev_bank = make_bank(bank_seed, max(2, per_case // 4))
+                ev: dict[str, Any] = {}
+                if ev_bank.nonempty().any():
+                    ev_env = SkillRLEnv(sim, cards, ev_bank, spec, device=dev, history=H, seed=a.seed + seed_off,
+                                        max_restores_per_step=a.max_restores_per_step,
+                                        specs={s: specs[s] for s in skills},
+                                        robust=RobustConfig.eval_nominal_env3() if a.robust != "off" else None)
+                    if log_path:
+                        ev_env.ep_log = []
+                    ev = evaluate_student(ev_env, student, n_ev)
+                    if a.robust != "off":  # same held-out bank, perturbed condition (corrected eval, recipe doc)
+                        ev_p = SkillRLEnv(sim, cards, ev_bank, spec, device=dev, history=H,
+                                          seed=a.seed + seed_off + 1, max_restores_per_step=a.max_restores_per_step,
+                                          specs={s: specs[s] for s in skills}, robust=pert_robust)
+                        if log_path:
+                            ev_p.ep_log = []
+                        evp = evaluate_student(ev_p, student, n_ev)
+                        if log_path:  # per-episode records, no effect on scores
+                            Path(log_path).write_text(json.dumps({"nominal": ev_env.ep_log,
+                                                                  "perturbed": ev_p.ep_log}))
+                            evp["perturbation_mix"] = {
+                                k: int(sum(r.get(k, 0) for r in ev_p.ep_log))
+                                for k in ("n_perturb", "n_push", "n_bump", "n_push_on_held_replaced")}
+                        ev = {"nominal": ev, "perturbed": evp, "tiers": {}}
+                        for sk in skills:  # fixed bars (docs/SKILL_RL_RECIPE_ENV3.md)
+                            nom = ev["nominal"]["success"].get(sk, float("nan"))
+                            per = evp["success"].get(sk, float("nan"))
+                            ev["tiers"][sk] = {"nominal": nom, "perturbed": per, "pass": bool(per >= 0.60),
+                                               "robust": bool(per >= 0.80 and nom >= 0.90)}
+                ev["seconds"] = time.time() - t_ev
+                ledger.tick("eval", skills=list(skills), backend=a.backend, num_envs=N)
+                return ev
+
+            if not (a.rescore and a.eval_variant == "noslip"):  # the OFFICIAL eval (eval.json / eval_v2.json)
+                ev = run_eval(20_000 + a.seed, 1, RobustConfig.eval_perturbed_env3(), a.episode_log)
+                (out / ("eval_v2.json" if a.rescore else "eval.json")).write_text(json.dumps(ev, indent=1))
+            if a.robust != "off" and (a.eval_variant == "noslip" or not a.rescore):
+                # SECONDARY variant eval_v3_noslip (boss 2026-12-02; never the official score): fresh seeds, same
+                # episode count / settle / magnitudes / noise / delay; only the scripted slip removed
+                ev3 = run_eval(40_000 + a.seed, 11, RobustConfig.eval_perturbed_noslip(),
+                               str(out / "episodes_v3_noslip.json"))
+                ev3["variant"] = "eval_v3_noslip (secondary; official score is eval.json / eval_v2.json)"
+                (out / "eval_v3_noslip.json").write_text(json.dumps(ev3, indent=1))
+                if a.rescore and a.eval_variant == "noslip":
+                    ev = ev3
     summary = {"status": status, "out": str(out), "skills": list(skills), "num_envs": N, "progress": state,
                "bank_build_s": bank_s, "wall_s": time.time() - run_start,
                "bank_sizes": [len(s) for s in bank.snaps], "eval": ev}

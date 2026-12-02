@@ -69,6 +69,10 @@ class RobustConfig:
     # episode gets >= 1 perturbation while the skill is active, and success must survive a settle window
     forced_perturb: bool = False  # one extra perturbation at a random step inside the skill's typical duration
     settle_steps: int = 0  # success counts only if the predicate still holds after this many idle steps
+    # SECONDARY eval variant eval_v3_noslip (boss 2026-12-02; never the official score): no scripted slip. A push
+    # drawn while the skill's object is held becomes an EE bump (magnitude from bump_mag); EE bumps never start the
+    # backend's slip; pushes on a non-held object are unchanged. Off by default.
+    noslip: bool = False
 
     @classmethod
     def recipe_env3(cls) -> "RobustConfig":  # TRAINING (settle window added 2026-12-01, boss decision)
@@ -81,6 +85,10 @@ class RobustConfig:
     @classmethod
     def eval_perturbed_env3(cls) -> "RobustConfig":
         return cls(max_delay=2, perturb_prob=1.0 / 150.0, forced_perturb=True, settle_steps=25)
+
+    @classmethod
+    def eval_perturbed_noslip(cls) -> "RobustConfig":  # secondary variant eval_v3_noslip (see ``noslip``)
+        return cls(max_delay=2, perturb_prob=1.0 / 150.0, forced_perturb=True, settle_steps=25, noslip=True)
 
 
 class SkillRLEnv:
@@ -123,6 +131,7 @@ class SkillRLEnv:
         self._np_ep = np.zeros(B, np.int64)  # perturbations this episode
         self._np_push = np.zeros(B, np.int64)  # of which pushes (per-episode diagnosis log only)
         self._np_bump = np.zeros(B, np.int64)  # of which EE bumps
+        self._np_repl = np.zeros(B, np.int64)  # eval_v3_noslip: pushes on the held object replaced by EE bumps
         self._held_hit = np.zeros(B, bool)  # a perturbation hit while the skill's object was held
         self._forced_at = np.full(B, -1, np.int64)
         self._settle = np.full(B, -1, np.int64)  # >= 0: settling (idle) steps left
@@ -224,6 +233,7 @@ class SkillRLEnv:
             self._np_ep[ids] = 0
             self._np_push[ids] = 0
             self._np_bump[ids] = 0
+            self._np_repl[ids] = 0
             self._held_hit[ids] = False
             self._settle[ids] = -1
             if self.robust.forced_perturb:
@@ -378,6 +388,7 @@ class SkillRLEnv:
                         "length": int(t_np[e]), "n_perturb": int(self._np_ep[e]) if hasattr(self, "_np_ep") else 0,
                         "n_push": int(self._np_push[e]) if hasattr(self, "_np_push") else 0,
                         "n_bump": int(self._np_bump[e]) if hasattr(self, "_np_bump") else 0,
+                        "n_push_on_held_replaced": int(self._np_repl[e]) if hasattr(self, "_np_repl") else 0,
                         "delay": int(self._delay[e]) if hasattr(self, "_delay") else 0,
                         "held_hit": bool(self._held_hit[e]) if hasattr(self, "_held_hit") else False,
                         "case": int(self.case[e]), "case_disturb": getattr(case.disturb, "kind", None),
@@ -440,7 +451,13 @@ class SkillRLEnv:
         st = self._st if self._st is not None else self.sim.state()
         held = success([f"holding({self.names[int(self.obj[e])]})" for e in range(self.num_envs)], st, self.scene)
         kinds = self.rng.random(len(hit)) < 0.5
+        noslip = bool(getattr(self.robust, "noslip", False))
+        if noslip:
+            self.sim.no_bump_slip = True  # backend: EE bumps never start a slip (reset below)
         for e, push in zip(hit, kinds):
+            if push and noslip and bool(held[e]):  # eval_v3_noslip: a push on the held object becomes an EE bump
+                push = False
+                self._np_repl[e] += 1
             if push:
                 mag = float(self.rng.uniform(*self.robust.push_mag))
                 d = Disturbance("push", self.names[int(self.obj[e])], mag)
@@ -454,6 +471,8 @@ class SkillRLEnv:
                 self._np_bump[e] += 1
             self._held_hit[e] |= bool(held[e])
         self.n_perturb += len(hit)
+        if noslip:
+            self.sim.no_bump_slip = False
 
     def pop_stats(self) -> dict[str, float]:
         out = {k: float(np.mean(v)) for k, v in self.ep_stats.items() if v}

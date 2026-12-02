@@ -117,6 +117,11 @@ def main(argv=None) -> int:
             row["eval"] = ev.get("tiers", {}).get(spec.name, ev)
             t = row["eval"]
             row["outcome"] = "robust" if t.get("robust") else ("passed" if t.get("pass") else "failed")
+            v3p = out / "eval_v3_noslip.json"  # secondary variant, recorded alongside (never the outcome)
+            if v3p.exists():
+                v3 = json.loads(v3p.read_text())
+                row["eval_v3_noslip"] = {**v3.get("tiers", {}).get(spec.name, {}),
+                                         "perturbation_mix": v3.get("perturbed", {}).get("perturbation_mix")}
         else:
             row["outcome"] = "error"
         with open(d / "ledger.jsonl", "a") as fh:

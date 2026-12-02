@@ -919,8 +919,8 @@ class IsaacSim:
                 v = v / max(np.linalg.norm(v), 1e-9)
                 self._bump_vec_t[i] = torch.as_tensor(v * 0.03 * mag / self.BUMP_STEPS, device=self.device)
                 self._bump_left_t[i] = self.BUMP_STEPS
-                if h >= 0 and g.random() < min(1.0, 0.4 * mag):
-                    self._start_slip(i, h, 1.0)
+                if h >= 0 and g.random() < min(1.0, 0.4 * mag) and not getattr(self, "no_bump_slip", False):
+                    self._start_slip(i, h, 1.0)  # (no_bump_slip: eval_v3_noslip variant only; default False)
 
     def _held_objects(self, st: SimState) -> np.ndarray:
         """(B,) index of the object between the closed fingers (predicates.holding) or -1."""

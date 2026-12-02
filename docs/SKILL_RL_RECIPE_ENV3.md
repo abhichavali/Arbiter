@@ -190,3 +190,16 @@ top-level predicate term at the end of the reference (fraction over start states
 cause of a (iii) failure is checked, not assumed. References used: lower_held_onto_dest_v2pred -> [lower_into];
 pick_and_place_on_high_dest_v2pred and recover_tipped_and_place_on_high_dest_v2pred -> keyword sequence + a scripted
 retreat (retreat_and_hold and back_off both tried; the one that reaches the card's clearance is kept).
+
+## Secondary eval variant eval_v3_noslip (boss 2026-12-02; NOT the official score)
+Code reading showed that a "push" on a HELD object is a scripted release: isaac.py disturb() starts a slip
+(object friction 0.05, fingers forced 1.2 cm open for ~10 steps) on top of the kinematic displacement, and an EE bump
+on a held object starts the same slip with probability 0.4 x magnitude. Official tiers and eval_v2 stay untouched until
+the user rules. Variant (defined before any result): same 256 episodes per condition, >= 1 perturbation per perturbed
+episode, same settle window, magnitudes, perception noise and action delay as eval_v2; fresh seeds (bank 40000+seed,
+envs seed+11/+12), the same for every skill; only change: no scripted slip - a push drawn while the skill's object is
+held is replaced by an EE bump (magnitude from the bump range), EE bumps never start the slip, pushes on a non-held
+object are unchanged. RobustConfig.noslip / eval_perturbed_noslip(), backend flag no_bump_slip (default False),
+train.py --rescore --eval_variant noslip; writes eval_v3_noslip.json + episodes_v3_noslip.json (with counts of each
+perturbation type), never eval.json / eval_v2.json. New training runs write it alongside the official eval; ledger
+outcomes, the stop counter and the recipe are unchanged.
