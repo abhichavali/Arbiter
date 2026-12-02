@@ -176,3 +176,17 @@ Fix (existing predicates untouched, old predicates/results kept as superseded):
   reported, not failed;
 - the 7 original specs are re-verified by Ember as <skill>_v2pred (fresh description-only context, corrected
   reference), signed off by the boss before any sim preflight or training.
+
+## Dead end + fix: wrong scripted reference in preflight check (iii) (boss ruling 2026-12-02)
+Check (iii) picks the scripted reference by skill-name keyword. For three cards the reference cannot reach the card's
+end state whatever the predicate: "lower_held" -> place_in RELEASES the object while lower_held_onto_dest ends "still
+held"; pick_and_place / recover_tipped_and_place -> [..., place_in] has no retreat while the cards require the hand
+clear above the placed object. Preflight defect, same class as the keyword-mapping bug: the three _v2pred specs get a
+corrected reference and one more preflight, predicates exactly as signed off.
+Fix: train.py --preflight_ref (explicit reference, recorded in preflight.json with the keyword default); fine
+primitives such as lower_into (lower without letting go) are usable as references; skills missing from the library
+are now reported (iii_skipped_unknown_skills) instead of silently skipped; preflight.json reports the truth of every
+top-level predicate term at the end of the reference (fraction over start states + the first start state) so the
+cause of a (iii) failure is checked, not assumed. References used: lower_held_onto_dest_v2pred -> [lower_into];
+pick_and_place_on_high_dest_v2pred and recover_tipped_and_place_on_high_dest_v2pred -> keyword sequence + a scripted
+retreat (retreat_and_hold and back_off both tried; the one that reaches the card's clearance is kept).

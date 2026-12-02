@@ -112,6 +112,9 @@ def parse(argv=None) -> argparse.Namespace:
     ap.add_argument("--preflight", action="store_true", help="pipeline check only (no learning): preflight.json")
     ap.add_argument("--preflight_per_case", type=int, default=16)
     ap.add_argument("--preflight_steps", type=int, default=300)
+    ap.add_argument("--preflight_ref", default=None,
+                    help="comma list overriding the check-(iii) scripted reference (boss ruling 2026-12-02: the keyword "
+                         "reference was wrong for some cards); recorded in preflight.json")
     ap.add_argument("--episode_log", default="auto", help="per-episode eval records -> this JSON ('auto' = "
                     "<out>/episodes.json, or episodes_v2.json with --rescore; 'off' disables). Boss 2026-12-01: on "
                     "for every eval from now on (diagnosis only, no effect on scores)")
@@ -288,7 +291,8 @@ def main(argv=None) -> dict[str, Any]:
 
     if a.preflight:
         res = preflight(sim, teacher_lib, specs[skills[0]], make_bank(30_000 + a.seed, a.preflight_per_case),
-                        a.preflight_steps)
+                        a.preflight_steps,
+                        ref=[x.strip() for x in a.preflight_ref.split(",")] if a.preflight_ref else None)
         res["static_check_0"] = sc0
         if sc0 and sc0["marginal"]:
             res["warnings"] = ["0: marginal near() slack < 1 cm for " + "; ".join(
@@ -486,7 +490,22 @@ SCRIPTED_EQUIV = [("close_on", ["grasp"]), ("retreat", ["retreat_and_hold"]), ("
                   ("lift", ["lift"])]
 
 
-def preflight(sim, teacher_lib, sp, bank, steps: int) -> dict[str, Any]:
+def _top_conjuncts(expr: str) -> list[str]:
+    """Top-level '&' terms of a grounded predicate (for the term-by-term report)."""
+    out, depth, cur = [], 0, ""
+    for ch in expr:
+        depth += ch == "("
+        depth -= ch == ")"
+        if ch == "&" and depth == 0:
+            out.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    out.append(cur.strip())
+    return [x for x in out if x]
+
+
+def preflight(sim, teacher_lib, sp, bank, steps: int, ref: list[str] | None = None) -> dict[str, Any]:
     """Pipeline check before any training (never edits the spec; docs/SKILL_RL_RECIPE_ENV3.md):
     (i) start states already satisfying success / a failure predicate; (ii) failure within 10 steps under zero
     action; (iii) the closest scripted sequence ever satisfies the success predicate through the 25-step settle
@@ -546,15 +565,25 @@ def preflight(sim, teacher_lib, sp, bank, steps: int) -> dict[str, Any]:
         ended |= failed(sim.state())
     out["ii_failure_within_10_idle_steps"] = float(ended.mean())
     seq = next((v for kw, v in SCRIPTED_EQUIV if kw in sp.name), None)
+    if ref:
+        out["iii_reference_override"] = {"keyword_default": seq, "used": ref}
+        seq = ref
     out["iii_scripted_sequence"] = seq
     if seq is not None:
         restore()
         per = PerceptionModel(sim.num_envs, len(scene.objects), seeds=list(range(sim.num_envs)))
         hit = np.zeros(k, bool)
+        skipped = []
         for name in seq:
-            if name not in teacher_lib:
-                continue
-            sk = teacher_lib.make(name)
+            if name in teacher_lib:
+                sk = teacher_lib.make(name)
+            else:  # fine scripted primitives (e.g. lower_into: lower without letting go) are not in the mid library
+                from cove.skills.fine import FINE_SKILLS
+
+                if name not in FINE_SKILLS:
+                    skipped.append(name)  # recorded (was silently skipped before 2026-12-02)
+                    continue
+                sk = FINE_SKILLS[name](True)
             pp = []
             for i in idx:
                 d = {kk: vv for kk, vv in params[i].items()}
@@ -563,6 +592,20 @@ def preflight(sim, teacher_lib, sp, bank, steps: int) -> dict[str, Any]:
             # predicate's thresholds, e.g. lift's lifted(obj,0.08) vs lifted(obj,0.10); fixed 2026-12-01)
             run_skill(sim, sk, ids, pp, perception=None if sk.privileged else per,
                       max_steps=min(steps, sk.card.max_steps), stop_on_done=False, stop_on_skill_end=True)
+        out["iii_skipped_unknown_skills"] = skipped
+        # term-by-term truth at the end of the reference (before the settle window): fraction of start states per
+        # top-level '&' term, plus the first start state's terms
+        st_end = sim.state()
+        terms0 = _top_conjuncts(succ_t[0])
+        frac = {}
+        for j, t0 in enumerate(terms0):
+            try:
+                tj = [_top_conjuncts(x)[j] for x in succ_t]
+                frac[t0] = float(check(tj, st_end).mean())
+            except (IndexError, Exception):  # noqa: BLE001
+                frac[t0] = None
+        out["iii_term_truth_end_of_reference"] = frac
+        out["iii_term_truth_first_state"] = {t0: bool(check([t0] + ["false"] * (k - 1), st_end)[0]) for t0 in terms0}
         held = check(succ_t, sim.state())
         for _ in range(25):  # settle window
             sim.step(idle_actions(sim.state()))
