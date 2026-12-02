@@ -119,6 +119,9 @@ class LoopConfig:
     # after the mask expired, the decision becomes an escalation (planner refresh). Every firing is in the trace.
     lop_k: int = 0
     lop_m: int = 10
+    # env-3 Arbiter stage (boss 2026-12-02, artefact fix): no escalation before the planner's FIRST option set arrived
+    # (with planner latency 145 the Arbiter otherwise sees only the mandatory pre-plan set and escalates repeatedly)
+    no_preplan_escalation: bool = False
 
 
 @dataclass
@@ -679,6 +682,8 @@ def _tick(sim, envs: list[_Env], active: list[int], t: int, tick: int, st, metho
             d = _direct(out, x)
         else:
             d = env.switcher.step(out, x.options)
+        if cfg.no_preplan_escalation and d.action == "escalate" and env.planner.version == 0:
+            d = Decision("continue", x.current_option_id, "pre-plan escalation suppressed (no option set yet)")
         lop_event = _lack_of_progress(env, d, x, t, cfg) if cfg.lop_k > 0 else None
         if lop_event is not None and lop_event["action"] == "escalate":
             d = Decision("escalate", None, lop_event["why"])

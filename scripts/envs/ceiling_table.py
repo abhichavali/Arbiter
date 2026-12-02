@@ -28,7 +28,7 @@ def load(root: Path):
             o = json.loads(line)["outcome"]
             kind = o["episode_id"].split("-", 2)[2]
             eps[o["episode_id"]] = (o["task"], kind, bool(o["success"]), o["steps"])
-        out[m] = {"eps": eps, "wall_s": j["methods"][m].get("wall_s"), "dir": d.name,
+        out[m if m != "cove_arbiter" else f"cove_arbiter[{d.name}]"] = {"eps": eps, "wall_s": j["methods"][m].get("wall_s"), "dir": d.name,
                   "lat": j["config"]["eval"]["loop"].get("planner_latency_steps"),
                   "planner": j["config"]["eval"].get("planner")}
     return out
