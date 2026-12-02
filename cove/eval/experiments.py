@@ -201,6 +201,9 @@ def disturbance_event(kind: str, obj: str | None, dest: str | None, mag: float, 
     if kind == "ee_bump":
         return DisturbanceEvent(Disturbance("ee_bump", None, mag), when=hold, after=int(rng.integers(10, 40)),
                                 deadline=dl)
+    if kind == "push_after_hover":  # env 3 (boss 2026-12-02): object pushed once the open hand hovers over it
+        return DisturbanceEvent(Disturbance("push", obj, mag), when=f"above(ee,{obj},0.02) & ~holding(any)",
+                                after=int(rng.integers(3, 12)), deadline=dl)
     raise ValueError(kind)
 
 

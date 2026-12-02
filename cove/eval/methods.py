@@ -73,13 +73,22 @@ class BuildContext:
 def planner_factory(bc: BuildContext) -> Callable[..., Any]:
     if bc.planner == "mock":
         return mock_planner_factory
-    if bc.planner == "sonnet_stage":  # PRIMARY non-privileged condition: Sonnet judges the stage from frames
+    if bc.planner in ("sonnet_stage", "ember_stage"):  # PRIMARY non-privileged condition: Layer 1 judges the stage
         from .stage_judge import SonnetStagePlanner, StageJudge
 
         if bc._stage_judge is None:
             from cove.planner import BudgetLedger
 
-            bc._stage_judge = StageJudge(ledger=bc.ledger or BudgetLedger())
+            if bc.planner == "ember_stage":  # Muse Ember via the LOCAL OpenRouter relay (no key on the box)
+                from cove.planner import PlannerConfig
+                from cove.planner.openrouter_shim import EMBER, EmberRelayClient
+
+                cfg = PlannerConfig.from_yaml(model=EMBER, max_tokens=4000, timeout_s=60.0, fallbacks=None,
+                                              pricing={EMBER: {"input": 0.10, "output": 0.50,
+                                                                "cache_read": 0.10, "cache_write": 0.10}})
+                bc._stage_judge = StageJudge(cfg=cfg, ledger=bc.ledger or BudgetLedger(), client=EmberRelayClient())
+            else:
+                bc._stage_judge = StageJudge(ledger=bc.ledger or BudgetLedger())
 
         def sonnet_stage(lib, ctx, goal, subgoals, vocab, seed, mode="free", target_options=30):
             mock = mock_planner_factory(lib, ctx, goal, subgoals, vocab, seed, mode, target_options)

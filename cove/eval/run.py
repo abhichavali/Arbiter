@@ -49,7 +49,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--out", default=None)
     ap.add_argument("--config", default=None)
     ap.add_argument("--data-root", default=None)
-    ap.add_argument("--planner", choices=("mock", "sonnet", "sonnet_stage"), default=None)
+    ap.add_argument("--planner", choices=("mock", "sonnet", "sonnet_stage", "ember_stage"), default=None)
     ap.add_argument("--level", default=None, help="skill abstraction level (coarse|mid|fine; default mid)")
     ap.add_argument("--set", action="append", default=[], help="override, e.g. loop.max_steps=600")
     ap.add_argument("--sweep", default=None, help="configs/sweeps/<gate>.yaml: tune on VALIDATION, then one test run")
