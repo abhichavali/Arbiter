@@ -257,6 +257,46 @@ class VLMOnly1HzArbiter:
         return ArbiterOutput(ids, q, on_track=1.0, goal_reached=0.0, no_option=0.0, params={"fresh": fresh})
 
 
+class PlanChainArbiter:
+    """No-recovery chain (env-3 Arbiter stage, boss 2026-12-02): runs the task's plan steps IN ORDER, open-loop,
+    starting the next step as soon as the previous chunk has ended (finished or failed), never a recovery option.
+    Sees only option text and whether a chunk is running. When a chunk ends it reports goal_reached (its own claim,
+    like every controller: the planner refreshes and offers the next subgoal's options) and waits for the next plan
+    step to be offered (at most ``wait_ticks``, then that step is skipped). Plan exhausted: retreat_and_hold once."""
+
+    privileged = False
+    name = "plan_chain"
+
+    def __init__(self, plan: Sequence[tuple[str, dict[str, Any]]], wait_ticks: int = 60):
+        self.plan = [(s, json.dumps(p, sort_keys=True, default=str)) for s, p in plan]
+        self.i, self._started, self._held, self._safe_done = 0, False, None, False
+        self.wait_ticks, self._waited = int(wait_ticks), 0
+
+    def decide(self, x: ArbiterInput) -> ArbiterOutput:
+        ids = [o.id for o in x.options]
+        keyed = {(o.skill, json.dumps(o.params, sort_keys=True, default=str)): o.id for o in x.options}
+        fresh, gr = False, 0.0
+        if x.current_option_id is None:  # idle: the previous chunk ended
+            if self._started:
+                self.i += 1
+                self._started, self._waited = False, 0
+                gr = 1.0  # "my step is over": the planner refreshes (next subgoal's options)
+            if self.i < len(self.plan) and self.plan[self.i] not in keyed:
+                self._waited += 1
+                if self._waited > self.wait_ticks:  # never offered: skip it (open loop)
+                    self.i, self._waited = self.i + 1, 0
+            if self.i < len(self.plan) and self.plan[self.i] in keyed:
+                self._held, self._started, fresh = keyed[self.plan[self.i]], True, True
+            elif self.i >= len(self.plan) and not self._safe_done:
+                safe = [o.id for o in x.options if o.skill == SAFE_SKILL]
+                if safe:
+                    self._held, fresh, self._safe_done = safe[0], True, True
+        q = np.zeros(len(ids), np.float32)
+        if self._held in ids:
+            q[ids.index(self._held)] = 1.0
+        return ArbiterOutput(ids, q, on_track=1.0, goal_reached=gr, no_option=0.0, params={"fresh": fresh})
+
+
 class ScriptChooser:
     """Mock VLM chooser (no API): commits to the scripted plan open-loop, one step per refresh:
     the step after the last committed one that is in the offered set (cycling to the first

@@ -243,6 +243,16 @@ def build_method(name: str, spec: dict[str, Any], bc: BuildContext, loop_cfg: An
             return VLMOnly1HzArbiter(ch, period_steps=period)
 
         return MethodRuntime(name, make, False, "direct", pf, mode, labels)
+    if kind == "plan_chain":  # no-recovery chain: plan steps in order, open loop (env-3 Arbiter stage)
+        from .baselines import PlanChainArbiter
+
+        def make_chain(e, ep):
+            from cove.data.tasks import task_context
+
+            ctx = task_context(bc.data_cfg, ep.task, bc.scene)
+            return PlanChainArbiter([s for s in ctx.plan if s[0] in bc.library])
+
+        return MethodRuntime(name, make_chain, False, "direct", pf, mode, labels)
     if kind == "random":
         return MethodRuntime(name, lambda e, ep: RandomArbiter(seed=ep.seed), False, "direct", pf, mode, labels)
     raise ValueError(f"unknown method kind {kind!r}")

@@ -39,7 +39,7 @@ loop:
   post_success_steps: 12
   planner_mode: sim_time    # sim_time (reproducible) | async (wall clock, latency experiments)
   planner_period_steps: 75  # 1.5 s
-  planner_latency_steps: 50 # modelled Sonnet latency (~1 s) in sim-time mode
+  planner_latency_steps: 145 # env-3 Arbiter stage (boss 2026-12-02): measured Ember p50 2.9 s (low effort) = 145 steps
   planner_latency_mode: fixed   # fixed | measured
   arbiter_delay_steps: 4    # = ceil(measured deployed Arbiter p95 75 ms / 20 ms) (DECISIONS #30), same for EVERY method
   arbiter_delay_mode: fixed # fixed | measured. Not 'measured' in batched eval: 24 interleaved envs defeat the CUDA-graph
@@ -68,7 +68,8 @@ methods:
   no_recovery:      {kind: arbiter, model: d3_lora, checkpoint: null, planner_mode: progress_only}
   random:           {kind: random}
   # env-3 Arbiter stage (boss 2026-12-02): the plan chain with NO recovery options (open-loop scripted-plan chooser)
-  no_recovery_chain: {kind: vlm_only, chooser: script, period_steps: 50, planner_mode: progress_only}
+  no_recovery_chain: {kind: plan_chain, planner_mode: progress_only}
+  scripted_chooser_1hz: {kind: vlm_only, chooser: script, period_steps: 50, planner_mode: progress_only}   # round-1 style open-loop chooser (one plan step per 1 s refresh)
 
 decomposer: {rollouts: 2, follow_up_horizon: 120}   # oracle Q-hat used for error decomposition
 
