@@ -122,6 +122,8 @@ def parse(argv=None) -> argparse.Namespace:
                     help="with --rescore: 'noslip' runs ONLY the secondary eval_v3_noslip variant (writes "
                          "eval_v3_noslip.json + episodes_v3_noslip.json; never eval.json / eval_v2.json). Training runs "
                          "write eval_v3_noslip.json alongside the official eval automatically")
+    ap.add_argument("--variant_tag", default="v3", help="secondary eval file tag: eval_<tag>_{noslip,control}.json")
+    ap.add_argument("--variant_seed_base", type=int, default=40_000, help="start-bank seed base of the variant draw")
     ap.add_argument("--with_control", action="store_true", help="with --eval_variant noslip: also eval_v3_control")
     ap.add_argument("--control_only", action="store_true", help="with --with_control: skip the noslip run")
     ap.add_argument("--rescore", action="store_true",
@@ -486,24 +488,28 @@ def main(argv=None) -> dict[str, Any]:
                 # SECONDARY variant eval_v3_noslip (boss 2026-12-02; never the official score): fresh seeds, same
                 # episode count / settle / magnitudes / noise / delay; only the scripted slip removed
                 # the variant bank is saved so the control (and any re-run) uses exactly the same start states
-                vb_path = out / "eval_v3_bank.pkl"
+                tag, vbase = a.variant_tag, a.variant_seed_base
+                soff = 11 if vbase == 40_000 else vbase // 1000  # env seed offset (v3 = 11; v4 draws 50 / 60)
+                vb_path = out / f"eval_{tag}_bank.pkl"
                 if vb_path.exists():
                     v3_bank = StartBank.load(vb_path)
                 else:
-                    v3_bank = make_bank(40_000 + a.seed, max(2, per_case // 4))
+                    v3_bank = make_bank(vbase + a.seed, max(2, per_case // 4))
                     v3_bank.save(vb_path)
                 if not (a.rescore and a.eval_variant == "noslip" and a.control_only):
-                    ev3 = run_eval(40_000 + a.seed, 11, RobustConfig.eval_perturbed_noslip(),
-                                   str(out / "episodes_v3_noslip.json"), ev_bank=v3_bank)
-                    ev3["variant"] = "eval_v3_noslip (secondary; official score is eval.json / eval_v2.json)"
-                    (out / "eval_v3_noslip.json").write_text(json.dumps(ev3, indent=1))
+                    ev3 = run_eval(vbase + a.seed, soff, RobustConfig.eval_perturbed_noslip(),
+                                   str(out / f"episodes_{tag}_noslip.json"), ev_bank=v3_bank)
+                    ev3["variant"] = f"eval_{tag}_noslip (secondary; official score is eval.json / eval_v2.json)"
+                    ev3["bank_seed"] = vbase + a.seed
+                    (out / f"eval_{tag}_noslip.json").write_text(json.dumps(ev3, indent=1))
                 if a.rescore and a.with_control:
                     # CONTROL (boss 2026-12-02): eval_v2 protocol (slip on) on the SAME bank and seeds as v3_noslip;
                     # the slip effect is read only from noslip vs control
-                    evc = run_eval(40_000 + a.seed, 11, RobustConfig.eval_perturbed_env3(),
-                                   str(out / "episodes_v3_control.json"), ev_bank=v3_bank)
-                    evc["variant"] = "eval_v3_control (secondary; eval_v2 protocol on the eval_v3 bank/seeds)"
-                    (out / "eval_v3_control.json").write_text(json.dumps(evc, indent=1))
+                    evc = run_eval(vbase + a.seed, soff, RobustConfig.eval_perturbed_env3(),
+                                   str(out / f"episodes_{tag}_control.json"), ev_bank=v3_bank)
+                    evc["variant"] = f"eval_{tag}_control (secondary; eval_v2 protocol on the eval_{tag} bank/seeds)"
+                    evc["bank_seed"] = vbase + a.seed
+                    (out / f"eval_{tag}_control.json").write_text(json.dumps(evc, indent=1))
                     if a.control_only:
                         ev3 = evc
                 if a.rescore and a.eval_variant == "noslip":
