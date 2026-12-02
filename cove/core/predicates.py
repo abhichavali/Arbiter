@@ -12,7 +12,8 @@ Predicates (``a``/``b`` may be ``ee`` where marked):
     holding(obj|any)    obj sits between closed-on-it fingers at the TCP
     on(a,b)             a rests on top of b
     in(a,c)             a's centre is inside c's footprint and a's bottom within c's height
-    near(a,b,d)         centre distance < d          (a, b may be ee)
+    near(a,b,d)         3-D centre-to-centre distance < d (vertical gap included)   (a, b may be ee)
+    near_xy(a,b,d)      horizontal centre-to-centre distance < d (height ignored)  (a, b may be ee)
     above(a,b,dz)       a over b's footprint, a's bottom >= b's top + dz  (a, b may be ee)
     lifted(a,dz)        a's bottom >= counter top + dz                    (a may be ee)
     upright(obj)        body z within ~20 deg of world z
@@ -35,9 +36,9 @@ from cove.core.types import SceneInfo, SimState
 
 EE_HALF = 0.02  # nominal half extent of the hand for footprint tests
 OPEN_WIDTH = 0.07
-_ARITY = {"holding": 1, "on": 2, "in": 2, "near": 3, "above": 3, "upright": 1, "tipped": 1,
+_ARITY = {"holding": 1, "on": 2, "in": 2, "near": 3, "near_xy": 3, "above": 3, "upright": 1, "tipped": 1,
           "present": 1, "open_gripper": 0, "lifted": 2}
-_NUMERIC_ARG = {"near": 2, "above": 2, "lifted": 1}  # index of the float argument
+_NUMERIC_ARG = {"near": 2, "near_xy": 2, "above": 2, "lifted": 1}  # index of the float argument
 _TOKEN = re.compile(r"\s*(?:(?P<num>-?\d+(?:\.\d*)?(?:[eE][-+]?\d+)?|-?\.\d+)|(?P<name>[A-Za-z_]\w*)|(?P<op>[()&|~,]))")
 
 
@@ -240,8 +241,10 @@ def _pred(c: _Ctx, name: str, args: tuple) -> np.ndarray:
     (pa, ha), (pb, hb) = c.box(a), c.box(b)
     both = c.present(a) & c.present(b)
     bot_a, top_b, bot_b = pa[:, 2] - ha[:, 2], pb[:, 2] + hb[:, 2], pb[:, 2] - hb[:, 2]
-    if name == "near":
+    if name == "near":  # 3-D centre-to-centre distance
         return both & (np.linalg.norm(pa - pb, axis=1) < args[2])
+    if name == "near_xy":  # horizontal centre distance (added 2026-12-02; existing predicates untouched)
+        return both & (np.linalg.norm(pa[:, :2] - pb[:, :2], axis=1) < args[2])
     if name == "above":
         return both & _inside_xy(pa, pb, hb, 0.01) & (bot_a >= top_b + args[2])
     if name == "on":

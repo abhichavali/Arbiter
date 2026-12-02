@@ -40,19 +40,38 @@ Predicates (a, b may be the end effector 'ee' where marked):
   holding(obj|any)   obj sits between closed fingers at the gripper (any = some object)
   on(a,b)            a rests on top of b
   in(a,c)            a's centre is inside c's footprint, a's bottom within c's height
-  near(a,b,d)        centre distance < d metres          (a, b may be ee)
+  near(a,b,d)        3-D centre-to-centre distance < d metres, INCLUDING the vertical gap  (a, b may be ee)
+                     (e.g. an object resting on b is at least half its height + half b's height from b's
+                     centre; an object above b by h is further still)
+  near_xy(a,b,d)     horizontal centre-to-centre distance < d metres (height ignored)      (a, b may be ee)
   above(a,b,dz)      a over b's footprint, a's bottom >= b's top + dz   (a, b may be ee)
   lifted(a,dz)       a's bottom >= counter top + dz                     (a may be ee)
   upright(obj)       body z within ~20 deg of world z
   tipped(obj)        body z more than 60 deg from world z
   present(obj)       object is in the episode
   open_gripper()     finger opening > 7 cm
+Geometry: scene_objects give each object's half extents (m) and the height of its top above the counter top when
+resting (movable objects: standing upright on the counter); the hand 'ee' is a 0.02 m half-extent box at the
+fingertip centre. Check that every near/near_xy distance is achievable together with the other terms.
 Write a TEMPLATE: refer to the skill's object/float params as {param}, e.g. holding({obj}) & lifted({obj},0.08).
 Numbers are metres."""
 
 REQUEST_SKILL_FIELDS = ("name", "card", "kinds", "params")
 PARAM_FIELDS = ("name", "type", "doc", "lo", "hi", "choices")
 SCENE_FIELDS = ("name", "category", "static", "container")
+
+
+def _rest_tops(scene: SceneInfo) -> dict[str, float]:
+    """Top height above the counter when resting: static fixtures from the scene layout, movable objects standing
+    on the counter (= their height)."""
+    try:
+        from cove.envs.scenes import get_scene
+
+        sc = get_scene(scene.scene)
+        return {o.name: round(float(o.pos[2] + o.size[2] / 2 - sc.table_z), 4) if o.static
+                else round(float(o.size[2]), 4) for o in sc.objects}
+    except Exception:  # noqa: BLE001 (unknown scene: sizes only)
+        return {}
 
 
 def build_verifier_request(spec: SkillSpec, scene: SceneInfo, feedback: Sequence[str] = ()) -> dict[str, Any]:
@@ -62,6 +81,11 @@ def build_verifier_request(spec: SkillSpec, scene: SceneInfo, feedback: Sequence
                         for p in spec.params]}
     assert tuple(skill) == REQUEST_SKILL_FIELDS
     objs = [{k: getattr(o, k) for k in SCENE_FIELDS} for o in scene.objects]
+    # geometry (boss 2026-12-02, after the near() audit): half extents + resting top height above the counter
+    rest = _rest_tops(scene)
+    for d_, o in zip(objs, scene.objects):
+        d_["half_extents_m"] = [round(float(x) / 2, 4) for x in o.size]
+        d_["rest_top_above_counter_m"] = rest.get(o.name, round(float(o.size[2]), 4))
     return {"skill": skill, "scene_objects": objs, "dsl": DSL_REFERENCE, "feedback": [str(f) for f in feedback]}
 
 

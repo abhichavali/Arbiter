@@ -162,6 +162,24 @@ def main(argv=None) -> dict[str, Any]:
             lp.parts[0] == "runs" else ROOT / lp
     ledger = GpuLedger(lp, f"rl:{name}", a.gpus if dev != "cpu" else 0.0, smoke)
 
+    sc0 = None
+    if a.preflight and file_specs:
+        # check (0), static, BEFORE the simulator starts (boss 2026-12-02, after the near() audit): a success predicate
+        # whose near() term is geometrically impossible for any init binding fails preflight with the numbers;
+        # marginal (< 1 cm slack) is reported, not failed
+        from cove.skills.static_check import check_spec, scene_geometry, spec_bindings
+
+        sp0 = file_specs[0]
+        geo, tz_ = scene_geometry(a.scene)
+        sc0 = check_spec(sp0.success, spec_bindings(sp0), geo, tz_)
+        if sc0["unsat"]:
+            out.mkdir(parents=True, exist_ok=True)
+            res = {"skill": sp0.name, "success": sp0.success, "pass": False, "static_check_0": sc0,
+                   "reasons": ["0: success predicate unsatisfiable for " + "; ".join(
+                       f"{r['binding']}: {r['text']}" for r in sc0["unsat"])]}
+            (out / "preflight.json").write_text(json.dumps(res, indent=1, default=str))
+            print("PREFLIGHT " + json.dumps({k: res[k] for k in ("pass", "reasons")}, default=str), flush=True)
+            return {"status": "preflight", "preflight": res}
     sim = make_sim(a.backend, N, dev, a.seed, a.scene)
     from cove.skills.rl.env import RobustConfig
 
@@ -271,6 +289,10 @@ def main(argv=None) -> dict[str, Any]:
     if a.preflight:
         res = preflight(sim, teacher_lib, specs[skills[0]], make_bank(30_000 + a.seed, a.preflight_per_case),
                         a.preflight_steps)
+        res["static_check_0"] = sc0
+        if sc0 and sc0["marginal"]:
+            res["warnings"] = ["0: marginal near() slack < 1 cm for " + "; ".join(
+                f"{r['binding']}: {r['text']}" for r in sc0["marginal"])]
         res["substitutions"] = json.loads((out / "prefix_substitutions.json").read_text()) \
             if (out / "prefix_substitutions.json").exists() else []
         (out / "preflight.json").write_text(json.dumps(res, indent=1, default=str))

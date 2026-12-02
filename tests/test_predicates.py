@@ -105,3 +105,27 @@ def test_template_and_validation():
         validate("holding(cup_9)", SCENE)
     with pytest.raises(PredicateError):
         check("holding(cup_9)", make_state(), SCENE)
+
+
+def test_near_xy_horizontal_only():  # added 2026-12-02 (near() audit): near stays 3-D, near_xy ignores height
+    st = make_state()
+    st.obj_pos[0, 2] = (0.5, 0.1, 0.075)  # a stacked on b: centres 5 cm apart vertically, 0 horizontally
+    T = lambda e: check(e, st, SCENE)  # noqa: E731
+    assert T("on(a,b)") and T("near_xy(a,b,0.01)") and not T("near(a,b,0.04)") and T("near(a,b,0.06)")
+    assert T("near_xy(ee,a,0.2)") and not T("near_xy(ee,b,0.05)")  # ee at (0.5,0,0.3); b at (0.5,0.1)
+    with pytest.raises(PredicateError):
+        parse("near_xy(a,b)")
+
+
+def test_static_check_near_satisfiability():
+    from cove.skills.static_check import Geo, check_binding
+
+    geo = {"cup": Geo((0.06, 0.06, 0.09), (0.5, 0.0, 0.045), False, False),
+           "shelf": Geo((0.14, 0.3, 0.02), (0.8, 0.2, 0.25), True, False),
+           "sink": Geo((0.22, 0.26, 0.12), (0.6, -0.3, 0.06), True, True)}
+    v, slack, _ = check_binding("on(cup,shelf) & near(cup,shelf,0.03)", geo, 0.0)
+    assert v == "UNSAT" and slack < 0  # 0.045 + 0.01 - 0.015 = 0.04 >= 0.03
+    assert check_binding("on(cup,shelf) & near_xy(cup,shelf,0.03)", geo, 0.0) is None  # no near() term
+    assert check_binding("(on(cup,sink) | in(cup,sink)) & near(cup,sink,0.03)", geo, 0.0)[0] == "SAT"  # in-branch
+    assert check_binding("above(ee,cup,0.03) & near(ee,cup,0.05)", geo, 0.0)[0] == "UNSAT"  # 0.02+0.045+0.03
+    assert check_binding("holding(cup) & lifted(cup,0.15) & near(cup,shelf,0.05)", geo, 0.0)[0] == "SAT"

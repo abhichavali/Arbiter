@@ -77,6 +77,7 @@ def main(argv=None) -> int:
     ap.add_argument("--only", nargs="+", required=True)
     ap.add_argument("--parent", nargs="*", default=[], help="child=parent (default: name without _r1)")
     ap.add_argument("--parent_verified", nargs="*", default=[], help="dirs holding Sonnet-verified parent specs")
+    ap.add_argument("--note", default="", help="note stored on every ledger row")
     a = ap.parse_args(argv)
     from cove.coevolve.verifier import write_success
     from cove.envs.scenes import get_scene
@@ -94,6 +95,8 @@ def main(argv=None) -> int:
     for name in a.only:
         spec = SkillSpec.load(d / "specs" / f"{name}.json")
         row = {"skill": name, "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "card": spec.card}
+        if a.note:
+            row["note"] = a.note
         par = parents.get(name, name[:-3] if name.endswith("_r1") else None)
         pv = next((Path(p) / f"{par}.json" for p in a.parent_verified if par and (Path(p) / f"{par}.json").exists()),
                   None)

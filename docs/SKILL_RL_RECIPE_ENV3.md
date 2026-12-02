@@ -155,3 +155,24 @@ the Galbot One Charlie USD has 23 joints (leg_joint1-4, head 2, left arm 7, left
 suction 1), **no actuated wheel / chassis joints**, and its articulation root is **fixed in the USD** (fixed_base
 True without fix_root_link). Only a kinematic planar base (teleporting the fixed root from a velocity command) would
 be possible; SimState and the predicate DSL carry no base pose. Estimated 3-4 h of work; not built, not trained.
+
+## Dead end + fix: ambiguous near() in the verifier reference (boss ruling 2026-12-02)
+The verifier DSL reference (unchanged since Phase 0) described `near(a,b,d)` as "centre distance < d" without saying
+it is the 3-D centre-to-centre distance, and the verifier request gave scene objects without sizes or positions.
+Verifiers (Sonnet, then Ember) combined `near(obj,dest,0.03)` with `on/in/above/lifted` on the same pair, which is
+geometrically impossible (e.g. a jar resting on the shelf has centres >= 0.035 m apart). `scripts/envs/near_audit.py`
+found 7 specs whose recorded failure is fully explained by such a term (lower_held_onto_dest,
+recover_tipped_and_place_on_high_dest, recenter_held_obj_over_dest_after_ee_bump, carry_high_above_dest,
+pick_and_place_on_high_dest, lift_clear_of_placed_obj, retreat_up_after_release_r1) and partial cases. Pipeline
+defect, same class as the preflight-keyword bug: affected specs were never fairly tested, so re-verifying them does not
+use their one re-author.
+Fix (existing predicates untouched, old predicates/results kept as superseded):
+- reference: near(a,b,d) = 3-D centre-to-centre distance INCLUDING the vertical gap; new term near_xy(a,b,d) =
+  horizontal centre distance (cove/core/predicates.py, unit-tested in tests/test_predicates.py);
+- the verifier request now carries each scene object's half extents and resting top height above the counter (still
+  no reward / start-state / termination text);
+- preflight check (0), static, before the simulator starts (cove/skills/static_check.py, train.py --preflight): a
+  predicate whose near() term is impossible for any init binding fails with the numbers; marginal (< 1 cm slack) is
+  reported, not failed;
+- the 7 original specs are re-verified by Ember as <skill>_v2pred (fresh description-only context, corrected
+  reference), signed off by the boss before any sim preflight or training.
