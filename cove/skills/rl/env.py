@@ -34,6 +34,7 @@ from cove.core.predicates import format_template
 from cove.core.types import ACTION_DIM, SimBackend, SimState, SkillCard
 from cove.envs.perception import PerceptionConfig
 from cove.skills.rl.bank import StartBank
+from cove.skills.static_check import geometry_record
 from cove.skills.rl.features import ObsSpec, SlotCtx, build_features, state_to_torch
 from cove.skills.rl.noise import TorchPerception
 from cove.skills.rl.rewards import CompiledReward, RewardConfig, compile_reward, success
@@ -382,7 +383,10 @@ class SkillRLEnv:
                         "case": int(self.case[e]), "case_disturb": getattr(case.disturb, "kind", None),
                         "end_holding": _q(f"holding({o})"), "end_tipped": _q(f"tipped({o})"),
                         "end_present": _q(f"present({o})"),
-                        "failure_fired": [f for f in self.failure[e] if _q(f)] if failed[e] else []})
+                        "failure_fired": [f for f in self.failure[e] if _q(f)] if failed[e] else [],
+                        # positions (boss 2026-12-02: kept in every eval's episode records)
+                        **geometry_record(st, self.scene, int(e), o,
+                                          self.names[int(self.dest[e])] if self.dest[e] >= 0 else None)})
             self.reset_envs(d_ids)
             st, stt = self._st, self._stt
         self._st, self._stt = st, stt

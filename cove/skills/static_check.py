@@ -132,3 +132,31 @@ def spec_bindings(spec: Any) -> list[dict[str, Any]]:
         if p not in out:
             out.append(p)
     return out
+
+
+def geometry_record(st: Any, scene: Any, e: int, obj: str | None, dest: str | None) -> dict[str, Any]:
+    """End-state geometry of env ``e`` for per-episode logs (boss 2026-12-02): object bottom / ee height above the
+    counter, horizontal distance object centre -> destination centre and to the destination footprint edge
+    (0 = inside), gripper width. Diagnosis only."""
+    import numpy as np
+
+    from cove.core.geometry import aabb_half
+
+    tz = float(scene.table_z)
+    names = list(scene.names)
+    out: dict[str, Any] = {"ee_xyz": [round(float(x), 4) for x in st.ee_pos[e]],
+                           "ee_above_counter": round(float(st.ee_pos[e, 2] - tz), 4),
+                           "gripper_width": round(float(st.gripper_width[e]), 4)}
+    if obj and obj in names:
+        i = names.index(obj)
+        hi = aabb_half(np.asarray(scene.objects[i].size), st.obj_quat[e, i])
+        out["obj_xyz"] = [round(float(x), 4) for x in st.obj_pos[e, i]]
+        out["obj_bottom_above_counter"] = round(float(st.obj_pos[e, i, 2] - hi[2] - tz), 4)
+        if dest and dest in names:
+            j = names.index(dest)
+            hj = aabb_half(np.asarray(scene.objects[j].size), st.obj_quat[e, j])
+            dxy = np.abs(st.obj_pos[e, i, :2] - st.obj_pos[e, j, :2])
+            out["obj_dest_xy_dist"] = round(float(np.linalg.norm(dxy)), 4)
+            out["obj_dest_xy_outside_footprint"] = round(float(np.linalg.norm(np.maximum(dxy - hj[:2], 0.0))), 4)
+            out["obj_bottom_minus_dest_top"] = round(float(st.obj_pos[e, i, 2] - hi[2] - (st.obj_pos[e, j, 2] + hj[2])), 4)
+    return out

@@ -590,8 +590,13 @@ def preflight(sim, teacher_lib, sp, bank, steps: int, ref: list[str] | None = No
                 pp.append({p.name: d[p.name] for p in sk.card.params if p.name in d})
             # stop_on_done=False: each scripted skill runs to its own target (its done_when may sit below the Sonnet
             # predicate's thresholds, e.g. lift's lifted(obj,0.08) vs lifted(obj,0.10); fixed 2026-12-01)
-            run_skill(sim, sk, ids, pp, perception=None if sk.privileged else per,
-                      max_steps=min(steps, sk.card.max_steps), stop_on_done=False, stop_on_skill_end=True)
+            rr = run_skill(sim, sk, ids, pp, perception=None if sk.privileged else per,
+                           max_steps=min(steps, sk.card.max_steps), stop_on_done=False, stop_on_skill_end=True)
+            stp = np.asarray(rr.steps)
+            out.setdefault("iii_reference_steps", []).append(
+                {"skill": name, "max_steps_allowed": int(min(steps, sk.card.max_steps)), "min": int(stp.min()),
+                 "median": float(np.median(stp)), "max": int(stp.max()),
+                 "done_frac": float(np.mean(rr.success))})
         out["iii_skipped_unknown_skills"] = skipped
         # term-by-term truth at the end of the reference (before the settle window): fraction of start states per
         # top-level '&' term, plus the first start state's terms
@@ -605,6 +610,10 @@ def preflight(sim, teacher_lib, sp, bank, steps: int, ref: list[str] | None = No
             except (IndexError, Exception):  # noqa: BLE001
                 frac[t0] = None
         out["iii_term_truth_end_of_reference"] = frac
+        from cove.skills.static_check import geometry_record
+
+        out["iii_geometry_end_of_reference"] = [geometry_record(st_end, scene, e, params[i].get("obj"),
+                                                                params[i].get("dest")) for e, i in zip(ids, idx)]
         out["iii_term_truth_first_state"] = {t0: bool(check([t0] + ["false"] * (k - 1), st_end)[0]) for t0 in terms0}
         held = check(succ_t, sim.state())
         for _ in range(25):  # settle window
