@@ -31,6 +31,9 @@ def main(argv=None) -> int:
     ap.add_argument("--conds", nargs="*", default=["nominal", "perturbed"])
     ap.add_argument("--cam", choices=["overview", "shelf"], default="overview")
     ap.add_argument("--skills", default=None, help="name=policy.pt,... overrides of the chain policies")
+    ap.add_argument("--episode_log", default="on", choices=["on", "off"],
+                    help="per-episode records (perturbations per env, stage done per env, final state) -> "
+                         "episodes_<task>_<cond>.json (boss 2026-12-01: on for every eval)")
     ap.add_argument("--chain", default=None,
                     help="explicit chain, comma list of rl:<skill>:<policy.pt> or scr:<scripted skill> (scripted run on "
                          "noisy perception, round-two library); default = the 3 pilot RL skills")
@@ -91,6 +94,9 @@ def main(argv=None) -> int:
             per = PerceptionModel(B, len(info.objects), seeds=seeds)
             frames: list[np.ndarray] = []
             n_pert = [0]
+            n_push = np.zeros(B, int)
+            n_bump = np.zeros(B, int)
+            stage_env: list[list[bool]] = []
 
             def on_step(t, s, act_ids, acts, _cond=cond):
                 if _cond == "perturbed":
@@ -98,8 +104,10 @@ def main(argv=None) -> int:
                     for e in hit:
                         if rng.random() < 0.5:
                             s.disturb(Disturbance("push", obj, float(rng.uniform(0.35, 0.8))), [e])
+                            n_push[e] += 1
                         else:
                             s.disturb(Disturbance("ee_bump", None, float(rng.uniform(0.35, 0.65))), [e])
+                            n_bump[e] += 1
                     n_pert[0] += len(hit)
                 if a.video and t % 4 == 0:
                     s.set_camera_local_poses("left", cam_eye, cam_q, np.arange(B))
@@ -121,8 +129,13 @@ def main(argv=None) -> int:
                         pp = {"obj": obj}
                         if any(p.name == "dest" for p in sk.card.params):
                             pp["dest"] = dest
-                        if any(p.name == "height" for p in sk.card.params):
-                            pp["height"] = 0.06
+                        # float params: the RL skill's own spec defaults (spec next to the checkpoint), else 0.06
+                        # (the hover height the earlier chains used); e.g. retreat_empty_gripper height 0.25
+                        spf = Path(item[2]).parent.parent.parent / "specs" / f"{name}.json"
+                        dfl = json.loads(spf.read_text()).get("param_defaults") or {} if spf.exists() else {}
+                        for p_ in sk.card.params:
+                            if p_.type == "float":
+                                pp[p_.name] = float(dfl.get(p_.name, 0.06))
                     else:
                         name = item[1]
                         if name == "place_in" and task == "stack_lunchboxes":
@@ -131,6 +144,7 @@ def main(argv=None) -> int:
                         pp = scripted_params(name, obj, dest, task)
                     r = run_skill(sim, sk, ids, pp, perception=per, on_step=on_step)
                     stage_ok.append(float(r.success.mean()))
+                    stage_env.append([bool(x) for x in np.asarray(r.success).reshape(-1)])
             idle = np.zeros((B, 7))
             for _ in range(25):
                 st = sim.state()
@@ -147,6 +161,12 @@ def main(argv=None) -> int:
                      "upright": round(float(up_alignment(st.obj_quat[k + 1, j][None])[0]), 3),
                      "present": bool(st.obj_pos[k + 1, j, 2] > sc.table_z - 0.5)} for k in range(len(ok))]
             (out / f"final_{task}_{cond}.json").write_text(json.dumps(dump))
+            if a.episode_log == "on":
+                eps = [{**dump[k], "env": k + 1, "n_push": int(n_push[k + 1]), "n_bump": int(n_bump[k + 1]),
+                        "stage_done": [st_[k] if k < len(st_) else None for st_ in stage_env]}
+                       for k in range(len(ok))]
+                (out / f"episodes_{task}_{cond}.json").write_text(json.dumps(
+                    {"chain": res["chain"], "episodes": eps}))
             held = check_batch("holding(any)", st, info)[1:]
             res["tasks"].setdefault(task, {})[cond] = {
                 "task_success": float(ok.mean()), "n_success": int(ok.sum()), "n": int(len(ok)),
