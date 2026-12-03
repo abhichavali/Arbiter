@@ -1,4 +1,4 @@
-"""Layer 2: COVE-Arbiter-4B (d3-mini + LoRA) and its baselines.
+"""Layer 2: COVE-Arbiter-4B (d3-mini + LoRA; LiquidAI d1-2B in model_d1.py) and its baselines.
 
 Light imports only; torch/transformers load lazily on first use of a model class.
 """
@@ -12,6 +12,7 @@ from .switching import SwitchConfig, Switcher, SwitchState, switch_step
 _LAZY = {
     "D3MiniAdapter": ".model", "ReadoutVLM": ".model", "TinyArbiter": ".model", "VLMArbiter": ".model",
     "tiny_qwen_adapter": ".model",
+    "D1Adapter": ".model_d1", "tiny_d1_adapter": ".model_d1",
     "brier_loss": ".losses", "LossWeights": ".losses",
     "fit_temperatures": ".calibration", "save_temperatures": ".calibration", "load_temperatures": ".calibration",
     "LabeledDataset": ".dataset", "make_synthetic": ".dataset",

@@ -107,6 +107,14 @@ def build_model(cfg: dict, args) -> Any:
         from .model import tiny_qwen_adapter
 
         model = tiny_qwen_adapter(readout_mode=m.get("readout_mode", "per_question"), q_mode=m.get("q_mode", "sigmoid"))
+    elif m.get("kind", "d3") == "d1":  # LiquidAI d1-2B (cove/arbiter/model_d1.py); its LoRA targets come from lora:
+        from .model_d1 import d1_from_config
+
+        if cfg.get("aux", {}).get("targets"):
+            raise ValueError("model.kind d1 has no aux readout")
+        model = d1_from_config(cfg)
+    elif m.get("kind", "d3") != "d3":
+        raise ValueError(f"unknown model.kind {m.get('kind')!r} (d3 | d1)")
     else:
         from .model import D3MiniAdapter
 
