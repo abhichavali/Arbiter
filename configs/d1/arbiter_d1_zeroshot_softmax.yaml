@@ -1,0 +1,84 @@
+# Variant of arbiter_d1_zeroshot.yaml with the plain-choice (softmax) readout.
+# LiquidAI d1-2B ZERO-SHOT as the Arbiter (no LoRA): the checkpoint as shipped, its own System One semantics and its
+# shipped calibration (calibration.json: temperature 1.337 on yes/no and plain-choice answers; the "multiple" table on
+# each option's P(yes)), baked into the logits (model.calibration: shipped) so the eval harness needs no temperatures.
+# Same prompt content and layout as the fine-tuned configs. readout: multiple (independent P(yes) per option, the
+# q the Switcher thresholds expect) or softmax (one plain choice question over option codes; q sums to 1, as
+# d3-mini zero-shot). Used by: cove.eval arbiter_server --model zero_shot_d1, offline_eval --zero-shot.
+model:
+  kind: d1
+  repo: LiquidAI/d1-2B
+  revision: 8d1a2371d74692795ed438fef5c425f2978c80f0
+  device: cuda:0
+  readout: softmax           # native plain choice over option codes (q sums to 1)
+  readout_mode: packed       # one sequence per state (train_lora reads est_sec_per_example_packed)
+  q_mode: softmax
+  calibration: shipped       # zero-shot: the checkpoint's own calibration
+  readout_dtype: model       # zero-shot: the LM head in the model dtype, as the shipped runtime
+  option_list: names         # the state lists the options by name (no_option reads the state); cards in the choice
+  set_size: null             # the checkpoint's d1_set_size (16); 4 questions -> one packed sequence
+  flash: auto                # off = masked SDPA instead of flash varlen (escape hatch, same math)
+  compile: false
+  cache_dir: null
+  cpu_threads: 8
+prompt:
+  n_frames: 2
+  stereo: false
+  image_hw:
+  - 256
+  - 256
+  max_options: 16
+  subset_min: 4
+  subset_max: 16
+  include_done_when: true
+  include_option_list_in_noul: true
+  packed_style: terse        # unused by d1 (d3 packed prompt only)
+  proprio: true
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  # every linear of the LFM3 text backbone (attention q/k/v/o, short-conv in_proj/out_proj, MLP w1/w2/w3);
+  # not the per-head gate_proj (2048->16), the vision tower or the projector. See docs/D1_NOTES.md.
+  target_modules: .*language_model.*\.(q_proj|k_proj|v_proj|o_proj|in_proj|out_proj|w1|w2|w3)$
+train:
+  lr: 0.0001
+  affine_lr: 0.01
+  weight_decay: 0.0
+  batch_size: 2
+  grad_accum: 4
+  epochs: 2
+  max_steps: null
+  warmup_steps: 20
+  grad_clip: 1.0
+  bf16: true
+  gradient_checkpointing: true
+  seed: 0
+  log_every: 10
+  eval_every: 200
+  keep_checkpoints: 2
+  smoke_steps: 5
+  est_sec_per_example: 0.32   # unmeasured for d1: the smoke run (train_lora --smoke) replaces it
+  est_sec_per_example_packed: 0.32
+loss_weights:
+  choice: 1.0
+  on_track: 0.5
+  goal_reached: 1.0
+  no_option: 0.5
+calibration:
+  objective: nll
+switching:
+  margin: 0.15
+  patience: 3
+  min_dwell: 2
+  on_track_threshold: 0.25
+  off_track_patience: 2
+  goal_threshold: 0.8
+  goal_patience: 2
+  no_option_threshold: 0.7
+  no_option_patience: 2
+  min_alt_q: 0.2
+  escalate_on_argmax: false
+gates:
+  latency_p95_ms: 80
+  ece_max: 0.1
