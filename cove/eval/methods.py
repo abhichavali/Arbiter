@@ -2,7 +2,9 @@
 
 Kinds
 -----
-- ``arbiter``          learned VLMArbiter (``remote: host:port`` -> served by cove.eval.arbiter_server). ``model``: d3_lora | zero_shot_d3 | cnn | siglip | tiny.
+- ``arbiter``          learned VLMArbiter (``remote: host:port`` -> served by cove.eval.arbiter_server). ``model``: d3_lora | zero_shot_d3 | cnn | siglip | tiny
+                       | d1_lora | zero_shot_d1 (LiquidAI d1-2B, cove/arbiter/model_d1.py; the arbiter yaml needs
+                       ``model.kind: d1``, e.g. configs/d1/arbiter_d1_b1.yaml / arbiter_d1_zeroshot.yaml).
                        On ``backend=mock`` every model is replaced by a TinyArbiter stand-in
                        (loaded from ``checkpoint`` if given) and labeled ``standin`` - d3-mini /
                        SigLIP are never downloaded locally (AGENTS.md).
@@ -30,7 +32,7 @@ from .baselines import (GreedyForesightArbiter, OracleSwitchingArbiter, RandomAr
 from .foresight import Foresight, ForesightConfig
 from .loop import MethodRuntime, mock_planner_factory
 
-REMOTE_ONLY_MODELS = ("d3_lora", "zero_shot_d3", "siglip")
+REMOTE_ONLY_MODELS = ("d3_lora", "zero_shot_d3", "siglip", "d1_lora", "zero_shot_d1")
 
 
 @dataclass
@@ -155,6 +157,24 @@ def build_vlm_arbiter(model: str, spec: dict[str, Any], bc: BuildContext) -> tup
         fast = bool(((bc.arbiter_cfg or {}).get("model") or {}).get("fast", True))
         return VLMArbiter(m, pcfg, temps, name="cove_arbiter", cpu_threads=threads, fast=fast), {"trained": True,
                                                                                                 "fast": fast}
+    if model in ("d1_lora", "zero_shot_d1"):  # LiquidAI d1-2B (docs/D1_NOTES.md); d3 paths above/below unchanged
+        from cove.arbiter.model_d1 import d1_from_config
+
+        acfg = bc.arbiter_cfg or {}
+        mc = acfg.get("model", {})
+        if mc.get("kind") != "d1":
+            raise ValueError(f"{model} needs an arbiter config with model.kind: d1 (e.g. configs/d1/arbiter_d1_b1.yaml)")
+        threads = mc.get("cpu_threads")
+        if model == "d1_lora":
+            if not ckpt:
+                raise ValueError("d1_lora needs a checkpoint (LoRA dir from train_lora --out .../final)")
+            m = d1_from_config(acfg, lora_dir=ckpt, calibration="raw")
+            return (VLMArbiter(m, pcfg, temps, name="cove_arbiter", cpu_threads=threads, fast=False),
+                    {"trained": True, "base": "d1"})
+        # zero-shot: the shipped calibration (temperature + multiple-choice table) is baked into the logits
+        m = d1_from_config(acfg, calibration=mc.get("calibration", "shipped"))
+        return (VLMArbiter(m, pcfg, None, name=spec.get("name", "zero_shot_d1"), cpu_threads=threads, fast=False),
+                {"trained": False, "base": "d1", "readout": m.meta["readout"]})
     if model == "zero_shot_d3":
         from cove.arbiter.baselines import zero_shot_d3_mini
 
@@ -239,7 +259,7 @@ def build_method(name: str, spec: dict[str, Any], bc: BuildContext, loop_cfg: An
     raise ValueError(f"unknown method kind {kind!r}")
 
 
-TRAINED_MODELS = ("d3_lora", "cnn", "siglip")  # meaningless (and never reported) without trained weights
+TRAINED_MODELS = ("d3_lora", "cnn", "siglip", "d1_lora")  # meaningless (and never reported) without trained weights
 
 
 def method_available(spec: dict[str, Any], backend: str) -> tuple[bool, str]:

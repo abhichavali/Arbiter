@@ -203,7 +203,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     import yaml
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--model", required=True, help="d3_lora | zero_shot_d3 | cnn | siglip | tiny")
+    ap.add_argument("--model", required=True,
+                    help="d3_lora | zero_shot_d3 | cnn | siglip | tiny | d1_lora | zero_shot_d1 (d1: --config configs/d1/...)")
     ap.add_argument("--checkpoint", default=None)
     ap.add_argument("--backend", default="isaac", help="mock => TinyArbiter stand-in")
     ap.add_argument("--port", type=int, default=6001)
