@@ -211,6 +211,12 @@ Reliability-diagram data: `calibration.json` -> methods.<m>.<question>.reliabili
 |---|---|---|
 | not run | not run | not run |
 
+## Env 3 (kitchen, Galbot): VALIDATION only, Arbiter stage FAILED SO FAR
+Skill library 7 of 10 counted (+ shelf specialist). Ceilings on val60: oracle 14/20, greedy 27/60, no-recovery chain
+14/60. Arbiter (every variant on the same val60 seeds): zero-shot r2b 6/60, fine-tuned 12-15/60, grasp_lying-withheld
+diagnostic 5/60; gate vs greedy not met. Mechanism: no close_on -> lift hand-over, flat labels in held states. No test
+episode. Full write-up with file paths: `docs/env3/RESULTS_ENV3.md`.
+
 ## Sources
 
 - none
