@@ -18,6 +18,10 @@ Remote::
 CPU smoke::
 
     python -m cove.arbiter.bench_latency --tiny-qwen --iters 3 --n-frames 1 --image-hw 64 --K 8
+d1-2B (d1 venv; deployed setting N=2 mono 256 px K=16)::
+
+    python -m cove.arbiter.bench_latency --kind d1 --config configs/d1/arbiter_d1_b1.yaml [--lora RUN/final] \
+        --readout-modes packed --n-frames 2 --stereo 0 --image-hw 256 --K 16 --scenarios stream refresh
 """
 from __future__ import annotations
 
@@ -35,6 +39,8 @@ from cove.core.types import ESCALATE_SKILL, SAFE_SKILL, ArbiterInput, Frames, Op
 
 from .prompt import PromptConfig
 
+# a typical v4b Robot line (cove.data.proprio.proprio_text format), only with --proprio
+PROPRIO_EXAMPLE = "robot: t-6 w4.0 ee(52,-3,101); t-3 w4.0 ee(52,-3,99); now w1.2 ee(52,-3,97) cmd=close"
 _OBJS = ["red mug", "blue block", "green bowl", "yellow cup", "white plate", "black can"]
 _VERBS = ["Grasp", "Push", "Place", "Reach above", "Regrasp", "Lift"]
 
@@ -109,7 +115,7 @@ def bench_one(arbiter, n: int, stereo: bool, ihw, K: int, scenario: str, iters: 
     def make(i: int) -> ArbiterInput:
         o = opts[i % 2] if scenario == "refresh" else opts[0]
         return ArbiterInput("Put the red mug in the bin", "Pick up the red mug", stream.window(n), o,
-                            current_option_id="o00")
+                            current_option_id="o00", proprio=PROPRIO_EXAMPLE if arbiter.prompt_cfg.proprio else None)
 
     for i in range(warmup):
         arbiter.decide(make(i))
@@ -172,6 +178,12 @@ def main(argv=None):
     ap.add_argument("--gc-freeze", action="store_true", help="gc.collect(); gc.freeze() after model load")
     ap.add_argument("--no-done-when", action="store_true")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--proprio", action="store_true", help="add a representative Robot line (v4b prompts)")
+    ap.add_argument("--kind", default="d3", choices=["d3", "d1"], help="d1 = LiquidAI d1-2B (cove/arbiter/model_d1.py)")
+    ap.add_argument("--config", default=None, help="d1: arbiter yaml (model.* settings); --model/--revision override")
+    ap.add_argument("--d1-compile", action="store_true", help="d1: merge LoRA, then the runtime's torch.compile")
+    ap.add_argument("--d1-calibration", default="raw", choices=["raw", "shipped"])
+    ap.add_argument("--tiny-d1", nargs=2, metavar=("SRC_DIR", "TOKENIZER_DIR"), default=None, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
 
     from .model import VLMArbiter
@@ -192,6 +204,22 @@ def main(argv=None):
             from .model import tiny_qwen_adapter
 
             model = tiny_qwen_adapter(readout_mode=mode)
+        elif args.kind == "d1" and model is None:
+            if args.tiny_d1:
+                from .model_d1 import tiny_d1_adapter
+
+                model = tiny_d1_adapter(*args.tiny_d1)
+            else:
+                import yaml
+
+                from .model_d1 import d1_from_config
+
+                cfg = yaml.safe_load(open(args.config).read()) if args.config else {"model": {"kind": "d1"}}
+                over = {k: v for k, v in (("repo", args.model), ("revision", args.revision)) if v}
+                model = d1_from_config(cfg, lora_dir=args.lora, calibration=args.d1_calibration,
+                                       compile=args.d1_compile, **over)
+        elif args.kind == "d1":
+            pass  # one layout (packed); the same model for every --readout-modes entry
         elif model is None:
             from .model import D3MiniAdapter
 
@@ -212,7 +240,7 @@ def main(argv=None):
 
             gc.collect()
             gc.freeze()
-        arb = VLMArbiter(model, PromptConfig(packed_style=args.packed_style,
+        arb = VLMArbiter(model, PromptConfig(packed_style=args.packed_style, proprio=args.proprio,
                                              include_done_when=not args.no_done_when), fast=not args.no_fast)
         for sc, n, st, hw, K in itertools.product(args.scenarios, args.n_frames, args.stereo, args.image_hw, args.K):
             all_rows.append(bench_one(arb, n, bool(st), (hw, hw), K, sc, args.iters, args.warmup,
@@ -227,6 +255,10 @@ def main(argv=None):
                "packed_style": args.packed_style, "done_when": not args.no_done_when, "gpu_sharing_before": sharing_before,
                "gpu_sharing_after": gpu_sharing(), "rows": all_rows,
                "passing_configs": [r for r in all_rows if r["gate_ok"]]}
+    if args.kind == "d1":
+        summary.update(kind="d1", d1_compile=args.d1_compile, lora=args.lora, d1_meta=getattr(model, "meta", None))
+    if args.proprio:
+        summary["proprio"] = True
     try:
         import torch
 
