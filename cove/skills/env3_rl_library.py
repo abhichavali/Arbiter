@@ -36,7 +36,10 @@ def library_env3_rl(privileged: bool):
     lib = default_library(privileged, include=SCRIPTED_KEEP, config_path=SKILLS_CONFIG)
     root = Path(os.environ.get("COVE_ENV3_SKILLS", "/workspace/runs/envs/skills"))
     dev = "cuda:0" if torch.cuda.is_available() else "cpu"
+    excl = {x.strip() for x in os.environ.get("COVE_ENV3_EXCLUDE", "").split(",") if x.strip()}  # DIAGNOSTIC filter
     for name, s in RL_SKILLS.items():
+        if name in excl:  # diagnostic variant: skill withheld from the library (never offered); default: none
+            continue
         ck = root / s / "train" / name / "policy.pt"
         fac = rl_factory(ck, name, "student", dev)
         card = fac().card
