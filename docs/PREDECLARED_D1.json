@@ -1,0 +1,172 @@
+{
+ "status": "FINAL (boss, 2026-12-04T04:00Z; approved before any test block or plumbing run; d1_lora_b12 adapter/temperature/code md5s are added by timestamped addendum when the b12 run ends, before its first block; nothing else changes after this point)",
+ "written_at": "draft 2026-12-03 (test worker); FINAL 2026-12-04 (boss)",
+ "plan": "docs/D1_TEST_PLAN.md (branch d1)",
+ "question": "Does LiquidAI d1-2B as the Arbiter (rank-16 LoRA on round-two labels; and zero-shot) match or beat the round-two results on the round-two test design?",
+ "design": "identical to PREDECLARED_ROUND2.json: paired by seed through the same Switcher; CROSSED 4 tasks x 5 disturbance kinds = 20 cells; only the Arbiter server differs per arm",
+ "test_seeds": "eval_split=test, seeds 2000400..2000599 (n=200), 5 blocks of 40 at offsets 400/440/480/520/560. REUSED: run once, in the round-two test (r2b, greedy; 2026-11-29/30). No d1 model and no zero-shot d3-mini model was ever tuned or evaluated on them (d1 trained on round-two train rows, checked on validation rows only; zero-shot d3-mini never ran closed loop). d1 was started after the round-two aggregate results were known; no per-seed test outcome was used for any new arm.",
+ "n_per_arm": 200,
+ "arms": {
+  "d1_lora_b12": {
+   "role": "PRIMARY",
+   "server": "cove.eval.arbiter_server --model d1_lora --checkpoint /workspace/runs/arbiter/d1_lora_r16_b12/final --config configs/d1/arbiter_d1_b12.yaml (venv_d1, transformers 5.19.0)",
+   "model_choice": "the b12 FINAL adapter (end of the 2-epoch run on 22,450 rows), fixed in advance; best/ and b1 are not candidates; no validation selection",
+   "base": "LiquidAI/d1-2B @ 8d1a2371d74692795ed438fef5c425f2978c80f0"
+  },
+  "d1_zeroshot": {
+   "role": "descriptive",
+   "server": "--model zero_shot_d1 --config configs/d1/arbiter_d1_zeroshot.yaml (venv_d1)",
+   "model_choice": "readout multiple, calibration shipped (d1's own calibration.json); the softmax readout is not an arm",
+   "base": "LiquidAI/d1-2B @ 8d1a2371d74692795ed438fef5c425f2978c80f0"
+  },
+  "d3_zeroshot": {
+   "role": "descriptive",
+   "server": "--model zero_shot_d3 --config configs/arbiter_v4b_eval_eager.yaml (venv_arbiter, transformers 5.17.0)",
+   "model_choice": "existing zero_shot_d3 method (cove/arbiter/baselines.zero_shot_d3_mini: no LoRA, per-question prompts, softmax choice, no temperatures)",
+   "base": "vllm-sr/d3-mini @ df99bf4ca4418bc6908ee68e9b7479af1f3b8800"
+  },
+  "d3_r2b": {
+   "role": "replication, ONE block (offset 400)",
+   "server": "--model d3_lora --checkpoint /workspace/runs/arbiter/lora_r16_r2b/final --config configs/arbiter_v4b_eval_eager.yaml (venv_arbiter)",
+   "adapter_md5": "baeb2f943e62ffb2b7be83ad5f64185f"
+  }
+ },
+ "switching": "round-two Switcher for every arm, untuned: runner-side configs/arbiter.yaml + overrides done_keeps_current=true, escalate_on_argmax=false (margin .15, patience 3, min_dwell 2, on_track .25/2, goal .8/2, no_option .7/2, min_alt_q .2); lack-of-progress off. No threshold tuning for any new arm.",
+ "primary_condition": "as round two: planner=sonnet_stage (512 px render), planner_latency_steps 65, fixed 4-step action delay, num_envs 13, configs/round2/eval_upright_trained.yaml, COVE_DATA_CONFIG=configs/round2/data_upright_trained.yaml, episodes.test=40 per block; command in docs/D1_TEST_PLAN.md section 4 (reconstructed from the recorded round-two config; 0 differing fields)",
+ "code_pin": "require_code_md5 = d5a69f3f885683198300e962103eb15d and require_code_md5_v2 = 2184933c5c7740f5afbfef564b69dc40 (enforced by the runner); eval tree = branch d1 synced to /workspace/cove (REVISION recorded per block)",
+ "arbiter_pins": {
+  "_note": "md5s from `bash scripts/remote/d1_test.sh pins` on the eval box, 2026-12-04T02:47Z, tree adfee09 (/workspace/runs/d1/pins_20261204T024704Z.json). arbiter_code_md5 covers cove/arbiter/*.py + cove/eval/arbiter_server.py + cove/eval/methods.py + the arm's config: if the d1 tree is re-synced with changes there, rerun pins and update before FINAL. d1_lora_b12 adapter/temperatures md5 by timestamped addendum when the adapter arrives, before its first block. d1_test.sh compares arbiter_code_md5 / config_md5 / adapter_md5 / temperatures_md5 / code_md5_v2 / base_revision before every block and refuses on any difference.",
+  "d1_zeroshot": {
+   "arbiter_code_md5": "65c477835c7444dc1f4a39c8fa003967",
+   "config_md5": "7dc02d5113b4ed2889a75968218fefc6",
+   "code_md5_v2": "2184933c5c7740f5afbfef564b69dc40",
+   "base_revision": "8d1a2371d74692795ed438fef5c425f2978c80f0"
+  },
+  "d3_zeroshot": {
+   "arbiter_code_md5": "7693934bda23548a7ce6fc59ddeefbc6",
+   "config_md5": "d6ed15f6381fd0cc8baaad3c7cbb803b",
+   "code_md5_v2": "2184933c5c7740f5afbfef564b69dc40",
+   "base_revision": "df99bf4ca4418bc6908ee68e9b7479af1f3b8800"
+  },
+  "d3_r2b": {
+   "arbiter_code_md5": "7693934bda23548a7ce6fc59ddeefbc6",
+   "config_md5": "d6ed15f6381fd0cc8baaad3c7cbb803b",
+   "adapter_md5": "baeb2f943e62ffb2b7be83ad5f64185f",
+   "temperatures_md5": "e8a0d8570f024acd26e1e605b4944831",
+   "code_md5_v2": "2184933c5c7740f5afbfef564b69dc40",
+   "base_revision": "df99bf4ca4418bc6908ee68e9b7479af1f3b8800"
+  },
+  "d1_lora_b12": {
+   "arbiter_code_md5": "TO_FILL (pins run when the adapter is on the box)",
+   "config_md5": "TO_FILL (pins run when the adapter is on the box)",
+   "adapter_md5": "TO_FILL_ON_ARRIVAL",
+   "temperatures_md5": "TO_FILL_ON_ARRIVAL",
+   "code_md5_v2": "2184933c5c7740f5afbfef564b69dc40",
+   "base_revision": "8d1a2371d74692795ed438fef5c425f2978c80f0"
+  }
+ },
+ "plumbing_check": "before any test block: `d1_test.sh plumb ARM` per arm = 12 VALIDATION episodes (seeds 1000000..1000011), sonnet_stage, same settings; wiring only (server loads, judge reached with the workspace header, outcomes written). Counts reported, select nothing; a defect fix must keep code_md5_v2 and is recorded by addendum before FINAL.",
+ "r2b_replication": {
+  "block": "d3_r2b offset 400 (seeds 2000400..2000439), first in the queue",
+  "original": "32/40 (box 1, 2026-11-29, round-two arbiter_off400)",
+  "use": "DESCRIPTIVE ONLY: cross-machine reproducibility (new box, driver 580.126.09, d1-tree Arbiter server, run alone instead of concurrently with greedy), reported seed by seed against the original block; it never replaces the original r2b numbers in any comparison",
+  "infrastructure_pause": "if the replication is < replication_pause_below (26/40, about 2.5 binomial SD under 32/40), the queue pauses before any new-arm block for an infrastructure check; reported either way"
+ },
+ "replication_pause_below": 26,
+ "comparators": "existing round-two results, NOT rerun: Arbiter r2b 159/200 and greedy foresight (PRIVILEGED) 115/200 on seeds 2000400..2000599 (remote_backup/runs/eval/test_r2). Caveat: different machine (box 1, driver 580.95.05), date, software tree, and round two ran Arbiter and greedy concurrently on one GPU.",
+ "criteria": {
+  "P1_d1_lora_b12_vs_greedy": {
+   "C1_superiority": "d1_lora_b12 - greedy success >= +0.10 (point estimate) AND the 95% paired bootstrap CI excludes 0",
+   "C2_non_inferiority": "lower bound of the 95% paired bootstrap CI of (d1_lora_b12 - greedy) > -0.07"
+  },
+  "P2_d1_lora_b12_vs_r2b": "paired difference + 95% CI vs r2b 159/200; non-inferior to r2b if the lower bound > -0.07; better than r2b only if the CI lower bound > 0. Read with the cross-machine caveat and the replication block.",
+  "method": "scripts/remote/d1_test_analysis.py = final_analysis_r2.py's paired bootstrap (per-seed difference, 20,000 resamples, random.Random(0), percentiles 2.5/97.5)",
+  "evaluation_set": "overall n=200 only; two primary comparisons, no multiplicity correction; P1 is the headline"
+ },
+ "secondary_descriptive": "d1_zeroshot and d3_zeroshot vs greedy and vs r2b (same statistics, no criteria); every arm by task, by scheduled disturbance kind, by cell; excluding tip; excluding deadline-fired disturbances; judge cost; Arbiter p50/p95 latency (loop action delay fixed at 4 steps for every arm); interim reads after every block, no stopping for results",
+ "block_order": [
+  [
+   "d3_r2b",
+   400
+  ],
+  [
+   "d1_zeroshot",
+   400
+  ],
+  [
+   "d3_zeroshot",
+   400
+  ],
+  [
+   "d1_zeroshot",
+   440
+  ],
+  [
+   "d3_zeroshot",
+   440
+  ],
+  [
+   "d1_lora_b12",
+   400
+  ],
+  [
+   "d1_lora_b12",
+   440
+  ],
+  [
+   "d1_lora_b12",
+   480
+  ],
+  [
+   "d1_lora_b12",
+   520
+  ],
+  [
+   "d1_lora_b12",
+   560
+  ],
+  [
+   "d1_zeroshot",
+   480
+  ],
+  [
+   "d3_zeroshot",
+   480
+  ],
+  [
+   "d1_zeroshot",
+   520
+  ],
+  [
+   "d3_zeroshot",
+   520
+  ],
+  [
+   "d1_zeroshot",
+   560
+  ],
+  [
+   "d3_zeroshot",
+   560
+  ]
+ ],
+ "block_order_note": "r2b replication first; zero-shot blocks at offsets 400 and 440 fill the time until the b12 adapter exists; then the PRIMARY arm d1_lora_b12 runs all five blocks so a credit stop hits the descriptive arms, not the primary; then the remaining zero-shot blocks. If the queue reaches d1_lora_b12 before its adapter is on the box it stops there (no block directory is made) and is restarted after the addendum. One block at a time (GPU lock). Order fixed here before any outcome.",
+ "infrastructure_rule": "a block that crashes or ends incomplete (box stop, API outage, server death) is renamed ARM_offOFF_FAILED1 (never overwritten or deleted) and rerun whole once on the same seeds; a second failure (_FAILED2) stops the test; every rerun reported. Applied per arm-block (arms run separately).",
+ "api_spend": "round two: judge $2.14 per 200 Arbiter episodes; estimate 16 blocks + 4 plumb runs ~ $8; ledger total recorded at FINAL",
+ "caveats": [
+  "d1 fine-tune data has no DAgger rows: 22,450 rows (batch1 7,479 + batch2 14,971) vs r2b's 31,509 (+9,059 DAgger-under-r2a rows whose frames were not backed up); d1_lora_b12 vs r2b is not like for like",
+  "judge: Sonnet stage judge as round two, but called with an unscoped key + anthropic-workspace-id header (c5e9920); judge behaviour may drift since 2026-11-29/30",
+  "software stacks differ: d1 in venv_d1 (transformers 5.19.0), d3 in venv_arbiter (transformers 5.17.0); the Arbiter server runs from the d1 tree (the d3 inference files model/prompt/switching/calibration/fast.py and arbiter_v4b_eval_eager.yaml are byte-identical to the backed-up box-1 tree)",
+  "different machine and driver (580.126.09 vs 580.95.05); Isaac is not bit-deterministic across machines; comparators not rerun",
+  "seeds reused (see test_seeds)",
+  "zero-shot arms run under Switcher thresholds tuned for fine-tuned sigmoid q (d3 zero-shot's q is a softmax over options)"
+ ],
+ "keyless_smoke_2026_12_04": {
+  "note": "eval box, VAL seeds 1000000..1000025, MOCK planner (no API), planner_stage arbiter, otherwise test settings; NOT a finding, wiring + timing only",
+  "d3_r2b": "23/26, 460 s for 26 episodes incl. Isaac start-up, Arbiter call p50 138 ms; 224 starts, 196 done",
+  "d1_zeroshot": "0/26 (all 900-step timeouts), 518 s; Arbiter call p50 79 ms; goal_reached stays ~0.01-0.27 (< 0.8 threshold) so done never fires (0 done), finished options are restarted (1,511 starts), stage never advances (final level 0). Expect d1_zeroshot near 0 on test under the round-two Switcher; descriptive arm, no tuning allowed by this plan",
+  "boss_note": "Known before FINAL: d1_zeroshot scored 0/26 on validation with the mock planner because its goal_reached never crosses 0.8. The arm still runs as declared (shipped readout, round-two Switcher, no tuning); a near-zero result is reported as such. Any threshold-calibrated zero-shot variant would be a separate, validation-tuned arm and is not part of this test."
+ },
+ "addenda": [],
+ "offline_validation_2026_12_04": "known before FINAL (validation rows only, 1,232 rows/24 episodes): top-1 d3 zero-shot .130, d1 zero-shot .167, d1 LoRA b1 final .346, d3 r2a .381, d3 r2b .448. The b12 adapter's validation numbers will exist before its test blocks; they select nothing (final adapter fixed above)."
+}
