@@ -8,9 +8,11 @@
 #   bash scripts/remote/d1_sweep.sh latency:img512           # latency bench of a variant's adapter
 set -uo pipefail
 PERSIST="${PERSIST_DIR:-/workspace}"
+TREE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"  # before d1_env.sh, which cd's into /workspace/cove
 # shellcheck disable=SC1091
 source "${PERSIST}/d1_env.sh" >/dev/null
-cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "${TREE}"
+say0() { printf '[d1_sweep] tree %s\n' "${TREE}"; }; say0
 export PYTHONUNBUFFERED=1 OMP_NUM_THREADS="${OMP_NUM_THREADS:-8}"
 RUNS="${PERSIST}/runs"; OUT="${RUNS}/d1v"; LOGS="${PERSIST}/logs/d1v"
 VAL="${PERSIST}/data/r2/labels/v13_k1_proprio/val.jsonl"
