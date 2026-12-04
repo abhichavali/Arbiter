@@ -186,3 +186,53 @@ d3's 0.27-0.32 s/example at 704 tokens on a 4.5 B model: d1 at about 1,400 token
 - (b) has 22,450 rows vs r2b's 31,509 (no DAgger rows): compare (b) with r2b only as "more data", not like for like.
 - The closed-loop val60 uses the same 60 crossed episodes and the same Switcher settings; the Arbiter delay in the
   loop is fixed at 4 steps for every method, so a slower d1 is not penalised in sim time (report its measured p95).
+
+## 9. Validation sweep (2026-12-04, VALIDATION ONLY: val rows + val seeds 1000000..1000025; no test split read)
+
+One change per variant from `arbiter_d1_b1.yaml` (configs `configs/d1/sweep_b1_<v>.yaml`), trained on batch 1 (7,479
+rows, 1,870 steps) by `scripts/remote/d1_sweep.sh`. Offline = `offline_eval run` of `final/` on all 1,232 val rows,
+`saved` temperatures (the run's own JSON, not the common-row compare table). Smoke = `d1_smoke_variant.sh`: keyless
+closed loop, mock planner, 26 val episodes (seeds 1000000..1000025), success count; `lop` = lack-of-progress trigger
+K=3 M=10. One 26-episode smoke per cell: differences under ~4 episodes are ties. All smokes ran on box 2, one at a time.
+Every number below was read from the result files (local copies under `remote_backup/d1/sweep/`, `remote_backup/d1/b12_plain/`,
+`remote_backup/d1/runs/d1/offline/`).
+
+| run | data | change | adapter md5 | top-1 | regret | goal_reached Brier | smoke plain /26 | smoke lop /26 |
+|---|---|---|---|---|---|---|---|---|
+| b1 (plain) | b1 | none | 94877762... | .346 | .101 | .073 | 11 | not run |
+| ctx | b1 | `prompt.yesno_context: done_when` (subgoal + done-when inside the yes/no questions) | 3a991747... | .367 | .107 | .062 | **8** | not run |
+| rec2 | b1 | `train.recovery_row_weight: 2.0` | 8ee2741c... | .347 | .100 | .069 | 10 | not run |
+| lr2e4 | b1 | `train.lr: 2e-4` | ba69bce1... | .386 | .083 | .044 | 16 | not run |
+| r32proj | b1 | LoRA r32/alpha 64 + vision projector `linear_[12]` | c4e632f0... | .370 | .084 | .037 | 17 | not run |
+| order | b1 | `prompt.question_order: yesno_first` | a78cf7ce... | .347 | .103 | .078 | not run (skipped: box 2 handed to the test) | not run |
+| **b12 (plain)** | b1+b2 | none (`arbiter_d1_b12.yaml`, 5,614 steps) | **839eb728...** | **.388** | **.0696** | **.038** | **17** | **19** |
+| d3 r2b (reference) | r2m_b | d3 model | baeb2f94... | .448 | .061 | .037 | 23 (earlier run; quoted, not re-read here) | |
+| A: b12 ctx+rec2 | b1+b2 | ctx + rec2 (`sweep_b12_ctxrec2.yaml`, `eval_every: 1000`) | 7ef4a0e7... | .410 | .0710 | .039 | not run (box 2 in the test) | not run |
+| B: b12 ctx | b1+b2 | ctx (`sweep_b12_ctx.yaml`, `eval_every: 1000`) | d6a6d042... | .378 | .0798 | .046 | not run (box 2 in the test) | not run |
+
+Full md5s: b1 9487776286207b06c1941e683f646c76, ctx 3a99174795fd10cdb219fae09f81db0a, rec2
+8ee2741cbb14a5f9ec37a5b679174293, lr2e4 ba69bce11f73b10edad5b47bb439f2cd, r32proj c4e632f09eca464a507ef5ea705871ca, order
+a78cf7ceabb63f151450e24de7c89d96, b12 839eb7285129e311dcd86eff448e5205, A 7ef4a0e7948aecf8564a9b4e5dc196ab, B
+d6a6d042a2454b118838279a47d64f8a (A/B finished 10:06 on box 1, local copies `remote_backup/d1/sweep/b12_{ctxrec2,ctx}/`).
+Paired compare on the common rows of b12_X, d1_b12, d3_r2b (`compare_b12_<v>.json`): A - b12 top-1 +.008 [-.032, .047],
+regret +.0017 [-.0069, .0116] (tie); B - b12 top-1 -.023 [-.058, .011], regret +.0100 [-.0003, .0228] (worse).
+
+Latency of plain b12 (`bench_latency --kind d1`, packed, N=2 mono 256 px, K=16, proprio, 200 iters; gate p95 <= 80 ms):
+
+| box | GPU state | eager p50 / p95 ms | compiled (`--d1-compile`) p50 / p95 ms |
+|---|---|---|---|
+| box 2 (the test box) | idle | 83.0 / 90.8 (FAILS gate) | 53.7 / 61.0 (passes) |
+| box 1 | shared with 3 trainings/evals | 263 / 343 (invalid: shared GPU) | 238 / 306 (invalid) |
+| box 1, b1 adapter (earlier, idle) | idle | 40.6 / 43.0 | 32.0 / 34.2 |
+
+(refresh scenario shown; stream is within 0.5 ms). Same model and settings, but box 2 is about twice as slow as box 1 idle:
+the test box must serve the compiled path to meet the gate.
+
+Findings / decisions:
+- Offline and closed loop disagree for ctx: better top-1 and goal_reached Brier offline, worst closed loop (8/26).
+  rec2 is a tie with b1 on both. lr2e4 and r32proj help on both (+5/+6 episodes over b1, regret .083/.084 vs .101).
+- Timing: the four box-2 variants ran concurrently (4.3 s/step each), so they finished at 07:20 rather than before the
+  07:15 decision point. Two speculative b12 retrains (A = ctx+rec2, B = ctx) were started on box 1 at 05:55 from the
+  ctx offline result alone, before any closed-loop number existed; ctx's 8/26 (08:10) removed them as candidates.
+- Decision (boss, 08:15): plain b12 is the model under test, lop off. No b12 retrain of lr2e4 / r32proj fit the
+  deadline; they are the obvious next try (alone or combined) on b12 data.
