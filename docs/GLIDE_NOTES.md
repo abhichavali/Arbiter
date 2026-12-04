@@ -104,6 +104,39 @@ P_vendor| over the choice probabilities and the three nouls; top-1 agreement 1.0
   9.97 s/example, peak 7.1 GB. GLiDE got roughly 15-30% of the SMs (`nvidia-smi pmon`), so this is not the
   unshared speed. d1 measured 0.18 s/example (packed, ~1,400 tokens per state); GLiDE has ~2x the tokens per state.
 
+### Speed: the vision patch embedding [measured]
+
+The 7 s/state was not contention. torch.profiler on a quiet GPU: the vision tower's patch embedding (Conv3d, kernel ==
+stride) runs `aten::slow_conv_dilated3d` on this 5090 / torch 2.9.1 / bf16: ~2.1 M tiny copy/fill kernels, 15.6 s CPU
+in one forward (forward 6,758 ms; the text backbone alone: 50 ms for 4 x 600 tokens). Fix = d3's
+`_linearize_patch_embed` (the conv as the equivalent Linear), `linear_patch_embed: true` by default. Parity rerun
+(`grad_check_vis.json`, passed): vendor conv path 1.1e-16 (gate); our Linear path vs the vendor's conv: max .020
+(choice) / .022 (noul) in bf16, top-1 agreement 1.0 (exact to 1e-5 on the tiny fp32 model). Overfit .738 -> .0094.
+
+### Zero-shot A on val (all 1,232 rows, 24 episodes; `runs/glide/offline/glide_zeroshot_vis.json`) [measured]
+
+"GLiDE-2B + grafted Qwen3.5-2B vision tower, not a vendor configuration": not a real vendor zero-shot (GLiDE's LM
+never saw these vision features). Shipped = raw (temperature 1.0).
+
+| metric | value [95% CI, episode bootstrap] |
+|---|---|
+| top-1 | .150 [.105, .211] |
+| regret | .277 [.221, .332] |
+| choice Brier / ECE | .0992 / .138 (crossfit refit: .0804 / .078) |
+| on_track / goal_reached / no_option Brier | .239 / .287 / .201 (crossfit refit .155 / .251 / .196) |
+| on_track / goal_reached / no_option acc@.5 | .449 / .528 / .675 |
+
+Paired, same 1,232 rows aligned by row index (`scripts/remote/glide_paired_rows.py`,
+`paired_rows_zeroshot_vis.json`; `offline_eval compare` intersects unique state_ids, only 606 of the 1,232 rows):
+d1 zero-shot multiple .167 / .296 (top-1 diff vs GLiDE +.017 [-.044, +.063]), d1 zero-shot softmax .138 / .303
+(-.012 [-.042, +.016]), d3 zero-shot .130 / .300 (-.020 [-.066, +.016]); fine-tuned references d1 b1 .346 / .101,
+d1 b12 .388 / .070, d3 r2a .382 / .065, d3 r2b .448 / .061. Zero-shot A is level with d1/d3 zero-shot on top-1 and
+has slightly lower regret (CIs include 0).
+
+Latency, zero-shot A, K = 16, 2 mono 256 px frames, 1 other process on the GPU
+(`latency/glide_zeroshot_vis.json`): p50 253 / 258 ms, p95 297 / 299 ms (stream / refresh): fails the 80 ms gate
+(4 forward passes per state, ~2,300 tokens).
+
 ### Run log (box 1, 2026-12-04) [measured]
 
 - 04:48 check A, first run: gate on the dedup path -> `passed: false` (parity only); kept as `_run1_gate_dedup`.
