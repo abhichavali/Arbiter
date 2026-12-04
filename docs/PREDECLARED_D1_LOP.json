@@ -1,0 +1,100 @@
+{
+ "status": "FINAL (boss, 2026-12-04T19:36Z, before any test block of this arm). Separate pre-declaration for ONE new arm: the d1_lora_b12 adapter with the lack-of-progress trigger ON. docs/PREDECLARED_D1.json (revision 2) and its result 116/200 stand unchanged.",
+ "question": "Does switching the lack-of-progress trigger on (K=3, M=10) raise the closed-loop test success of the already-tested d1-2B LoRA b12 adapter?",
+ "design": "identical to PREDECLARED_ROUND2.json: paired by seed through the same Switcher; CROSSED 4 tasks x 5 disturbance kinds = 20 cells; only the Arbiter server differs per arm",
+ "n_per_arm": 200,
+ "test_seeds": "eval_split=test, seeds 2000400..2000599, 5 blocks of 40. THIRD use of these seeds: round two (r2b, greedy), then d1_lora_b12 with the trigger off (116/200, 2026-12-04 08:18-10:24Z). This adapter's aggregate and per-task test results with the trigger off were known before this declaration; no per-seed test outcome was used to choose the trigger or its K, M. The trigger and K=3, M=10 are the values defined in round two (validation only, 'descriptive, not a test candidate' there) and were chosen for this arm from validation runs only.",
+ "arms": {
+  "d1_lora_b12": {
+   "role": "ONLY ARM (arm name kept for the script; this is the trigger-ON condition)",
+   "server": "cove.eval.arbiter_server --model d1_lora --checkpoint <shadow root>/runs/arbiter/d1_lora_r16_b12/final --config configs/d1/arbiter_d1_b12.yaml (venv_d1, transformers 5.19.0), served eager",
+   "model_choice": "the b12 FINAL adapter, md5 839eb7285129e311dcd86eff448e5205, the same adapter as the 116/200 run",
+   "base": "LiquidAI/d1-2B @ 8d1a2371d74692795ed438fef5c425f2978c80f0"
+  }
+ },
+ "switching": "round-two Switcher exactly as in PREDECLARED_D1.json, PLUS the lack-of-progress trigger: runner overrides loop.lop_k=3, loop.lop_m=10 (appended to the eval command by scripts/remote/d1_smoke_variant.sh in the shadow tree /workspace/smoke_b12_lop/tree). Nothing else differs from the 116/200 run's command.",
+ "primary_condition": "as round two: planner=sonnet_stage (512 px render), planner_latency_steps 65, fixed 4-step action delay, num_envs 13, configs/round2/eval_upright_trained.yaml, COVE_DATA_CONFIG=configs/round2/data_upright_trained.yaml, episodes.test=40 per block; command in docs/D1_TEST_PLAN.md section 4 (reconstructed from the recorded round-two config; 0 differing fields)",
+ "code_pin": "require_code_md5 d5a69f3f885683198300e962103eb15d and require_code_md5_v2 2184933c5c7740f5afbfef564b69dc40 (enforced by the runner). Tree: branch d1 commit 7974b67976cf497e1a519cf9d81aa565587fa1d1 (shadow copy with the two documented sed edits: none to the arm config, one adding the lop overrides). cove/eval/loop.py differs from the 116/200 run's tree (option-start frame kept, unused: prompt.start_frame off), so code_sha1_at_start for loop.py differs; the pinned v2 files are identical.",
+ "arbiter_pins": {
+  "_note": "from `PERSIST_DIR=/workspace/smoke_b12_lop bash scripts/remote/d1_test.sh pins` on box 64096181 at 2026-12-04T19:34:58Z",
+  "d1_lora_b12": {
+   "arbiter_code_md5": "333e4f0505817866ced08b775d89350f",
+   "config_md5": "3467c1ed8e457076c955957ff2929dfe",
+   "adapter_md5": "839eb7285129e311dcd86eff448e5205",
+   "temperatures_md5": "78ab188f70f4a19507fb7615c8b62261",
+   "code_md5_v2": "2184933c5c7740f5afbfef564b69dc40",
+   "base_revision": "8d1a2371d74692795ed438fef5c425f2978c80f0"
+  }
+ },
+ "block_order": [
+  [
+   "d1_lora_b12",
+   400
+  ],
+  [
+   "d1_lora_b12",
+   440
+  ],
+  [
+   "d1_lora_b12",
+   480
+  ],
+  [
+   "d1_lora_b12",
+   520
+  ],
+  [
+   "d1_lora_b12",
+   560
+  ]
+ ],
+ "comparators": "NOT rerun: (a) the same adapter, trigger off: 116/200 (remote_backup/d1/test_d1; box 63981961, driver 580.126.09, tree 3177295); (b) Arbiter d3-mini r2b 159/200 and greedy foresight (PRIVILEGED) 115/200 from round two (trigger off, another machine). This run: box 64096181, driver 580.178.04 with NVIDIA userspace graphics libraries installed by hand inside the container, tree 7974b67.",
+ "criteria": {
+  "T1_trigger_effect": "paired difference (trigger on - trigger off, same adapter, same seeds) with 95% paired bootstrap CI; the trigger 'helps' if the CI excludes 0. Caveat stated in advance: the two runs are on different boxes and trees, and identical validation runs on one box differ by about 3 of 52 episodes (43/52 episode agreement), so part of any difference is run-to-run noise.",
+  "T2_vs_greedy": "as P1 in PREDECLARED_D1.json: C1 diff >= +0.10 and CI excludes 0; C2 CI lower bound > -0.07",
+  "T3_vs_r2b": "paired difference + 95% CI vs r2b 159/200; non-inferior if lower bound > -0.07. NOT like for like: r2b was measured with the trigger off (r2a gained 46 -> 50 of 60 from the same trigger on validation in round two).",
+  "method": "scripts/remote/d1_test_analysis.py = final_analysis_r2.py's paired bootstrap (per-seed difference, 20,000 resamples, random.Random(0), percentiles 2.5/97.5)",
+  "evaluation_set": "overall n=200; T1 is the headline; no multiplicity correction"
+ },
+ "validation_evidence_2026_12_04": {
+  "note": "52 VALIDATION episodes (seeds 1000000..1000051), keyless mock planner, box 64096181; counts read by the boss from trace files (remote_backup/d1/test2/)",
+  "b12_trigger_off": [
+   30,
+   35
+  ],
+  "b12_trigger_on": [
+   38,
+   35
+  ],
+  "B_r64ce_trigger_off": [
+   29
+  ],
+  "B_r64ce_trigger_on": [
+   31
+  ],
+  "B_plus_order_consistency_off": [
+   32
+  ],
+  "B_plus_order_consistency_on": [
+   34
+  ],
+  "earlier_26_episodes_old_box": {
+   "b12_off": 17,
+   "b12_on": 19
+  },
+  "same_box_26": {
+   "b12_off": 18
+  },
+  "repeat_agreement": "two identical trigger-on runs: 38 and 35, 43/52 episodes agree",
+  "selection": "no new adapter beat b12 beyond noise; the trigger raised the count in every pairing (+8, 0, +2, +2 of 52; +2 of 26), so the arm is b12 + trigger. A third pair of b12 repeats (trigger on, then off) was still running when this was declared; its result is reported but changes nothing here."
+ },
+ "infrastructure_rule": "a block that crashes or ends incomplete (box stop, API outage, server death) is renamed ARM_offOFF_FAILED1 (never overwritten or deleted) and rerun whole once on the same seeds; a second failure (_FAILED2) stops the test; every rerun reported. Applied per arm-block (arms run separately).",
+ "api_spend": "judge about $2.6 for 200 episodes (estimate from the 116/200 run: $2.56)",
+ "caveats": [
+  "seeds used for the third time; same adapter already tested once with the trigger off",
+  "comparators from other machines/trees, not rerun",
+  "trigger chosen on validation after the first test result was known: this is a post-hoc Switcher change, reported as such",
+  "d3-mini r2b was never tested with the trigger on: a d1-with-trigger vs r2b-without comparison favours d1",
+  "the user approved running this test on 2026-12-04 and stated no further credit will be added: no rerun is possible"
+ ]
+}
