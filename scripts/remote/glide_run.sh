@@ -38,7 +38,8 @@ CFG="${GLIDE_CFG:-${CFG}}"   # override (e.g. the budget-limited b1 run)
 ZCFG_VIS="configs/glide/arbiter_glide_zeroshot.yaml"
 ZCFG_TEXT="configs/glide/arbiter_glide_zeroshot_text.yaml"
 RUN_DIR="${GLIDE_RUN_DIR:-${GOUT}/lora_r16_${V}${SUF}${MAX_STEPS:+_s${MAX_STEPS}}}"
-NAME="glide_${V}${SUF}${MAX_STEPS:+_s${MAX_STEPS}}"
+TAG=""; case "${GLIDE_VAL:-}" in *first12ep*) TAG="_sub12ep";; esac   # val subset: first 12 of 24 episodes
+NAME="glide_${V}${SUF}${MAX_STEPS:+_s${MAX_STEPS}}${TAG}"
 REF="${GLIDE_REF_DIR:-${RUNS}/d1/offline}"   # read-only reference results (d1 / d3 rows on the same val file)
 MIN_FREE_MB="${MIN_FREE_MB:-9000}"
 mkdir -p "${GOUT}/check" "${GOUT}/offline" "${GOUT}/latency" "${LOGS}"
@@ -98,6 +99,15 @@ stage_zeroshot() {
     | tee "${LOGS}/compare_zeroshot.log"
 }
 
+stage_zeroshot_vis() {  # variant A only (time-boxed slots); val = GLIDE_VAL (full, or the 12-episode subset)
+  need "${VAL}"
+  offline_one "glide_zeroshot_vis${TAG}" "${ZCFG_VIS}" --zero-shot
+  mapfile -t R < <(refs)
+  "${GLIDE_PY}" -m cove.arbiter.offline_eval compare --ref "glide_zeroshot_vis${TAG}" \
+    --out "${GOUT}/offline/compare_zeroshot_vis${TAG}.json" "${GOUT}/offline/glide_zeroshot_vis${TAG}.json" "${R[@]}" \
+    | tee "${LOGS}/compare_zeroshot_vis${TAG}.log"
+}
+
 stage_train() {
   local tr="${TR_B1}"; [ "${V}" = b12 ] && tr="${TR_B12}"
   need "${tr}"; need "${VAL}"
@@ -142,7 +152,7 @@ stage_offline_eval() {
   [ -s "${RUN_DIR}/best/adapter.safetensors" ] && offline_one "${NAME}_best" "${CFG}" --adapter "${RUN_DIR}/best"
   local runs=("${GOUT}/offline/${NAME}.json")
   [ -s "${GOUT}/offline/${NAME}_best.json" ] && runs+=("${GOUT}/offline/${NAME}_best.json")
-  local z; for z in glide_zeroshot_vis glide_zeroshot_text; do
+  local z; for z in "glide_zeroshot_vis${TAG}" "glide_zeroshot_text${TAG}"; do
     [ -s "${GOUT}/offline/${z}.json" ] && runs+=("${GOUT}/offline/${z}.json"); done
   mapfile -t R < <(refs)
   say "compare -> ${GOUT}/offline/compare_${NAME}.json"
@@ -181,7 +191,7 @@ STAGES=("$@")
 [ ${#STAGES[@]} -gt 0 ] || { sed -n '2,14p' "$0"; exit 2; }
 for s in "${STAGES[@]}"; do
   case "${s}" in
-    check|zeroshot|train|offline_eval|latency) "stage_${s}" ;;
+    check|zeroshot|zeroshot_vis|train|offline_eval|latency) "stage_${s}" ;;
     *) die "unknown stage ${s}" ;;
   esac
 done
