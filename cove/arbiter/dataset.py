@@ -18,7 +18,7 @@ with uint8 arrays ``head_left`` and ``head_right`` of shape ``(N, H, W, 3)``
 from __future__ import annotations
 
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Iterator, Sequence
 
@@ -41,6 +41,9 @@ def example_from_json(line: str) -> tuple[LabeledExample, str | None]:
     cur = d.pop("current_option_id", None)
     d.pop("aux", None)  # v4a training-only targets, read by LabeledDataset(aux_names=...)
     d.pop("proprio", None)  # v4b proprioception history, read by LabeledDataset when enabled
+    d.pop("start_frame", None)  # LFM3 option records (scripts/lfm3_enrich_labels.py), read by LabeledDataset
+    d.pop("happening", None)
+    d.pop("lag_frames", None)
     d["options"] = [Option(**o) for o in d["options"]]
     d["q_hat"] = np.asarray(d["q_hat"], dtype=np.float32)
     for k in ("on_track", "goal_reached", "no_option"):
@@ -68,8 +71,13 @@ class LabeledDataset:
     """In-memory index over a JSONL file; frames loaded lazily (and cached as resized images)."""
 
     def __init__(self, jsonl: str | Path, prompt_cfg: PromptConfig = PromptConfig(), split: str | None = None,
-                 cache_images: bool = True, aux_names: Sequence[str] = (), recovery_row_weight: float = 1.0):
+                 cache_images: bool = True, aux_names: Sequence[str] = (), recovery_row_weight: float = 1.0,
+                 happening: bool = False):
         self.path = Path(jsonl)
+        self.happening = bool(happening)  # LFM3 option: "what is happening" class targets (row field ``happening``)
+        self.start_frames: list[dict | None] = []  # LFM3 option: per item the option-start frame record
+        self.happening_y: list[int] = []
+        self.lag_frames: list[dict] = []  # LFM3 option: per item the frame_lag_steps record
         self.aux_names = tuple(aux_names)
         self.recovery_row_weight = float(recovery_row_weight)  # choice-loss weight of rows whose best shown option is a recovery
         self.aux: list[tuple[np.ndarray, np.ndarray]] = []  # per item (targets, valid); empty if no aux_names
@@ -83,6 +91,22 @@ class LabeledDataset:
                     self.items.append((ex, cur))
                     if prompt_cfg.proprio:
                         self.proprio.append(json.loads(line).get("proprio"))
+                    if prompt_cfg.frame_lag_steps:
+                        lf = (json.loads(line).get("lag_frames") or {}).get(str(int(prompt_cfg.frame_lag_steps)))
+                        if not lf:
+                            raise ValueError(f"{self.path}: row {ex.state_id} has no lag_frames"
+                                             f"[{prompt_cfg.frame_lag_steps}] record (lfm3_enrich_labels.py --lags)")
+                        self.lag_frames.append(lf)
+                    if prompt_cfg.start_frame or self.happening:
+                        raw = json.loads(line)
+                        if prompt_cfg.start_frame:
+                            if not raw.get("start_frame"):
+                                raise ValueError(f"{self.path}: row {ex.state_id} has no start_frame record "
+                                                 "(prompt.start_frame needs scripts/lfm3_enrich_labels.py rows)")
+                            self.start_frames.append(raw["start_frame"])
+                        if self.happening:
+                            h = raw.get("happening")
+                            self.happening_y.append(-1 if not h or h.get("class") is None else int(h["class"]))
                     if self.aux_names:
                         a = json.loads(line).get("aux") or {}
                         v = [a.get(k) for k in self.aux_names]
@@ -94,15 +118,25 @@ class LabeledDataset:
     def __len__(self) -> int:
         return len(self.items)
 
-    def images(self, ex: LabeledExample) -> list[np.ndarray]:
-        if ex.frames_path in self._cache:
-            return self._cache[ex.frames_path]
-        p = Path(ex.frames_path)
-        if not p.is_absolute():
-            p = self.path.parent / p
-        ims = frames_to_images(load_frames(p), self.cfg)
+    def _resolve(self, path: str) -> Path:
+        p = Path(path)
+        return p if p.is_absolute() else self.path.parent / p
+
+    def images(self, ex: LabeledExample, start: dict | None = None, lag: dict | None = None) -> list[np.ndarray]:
+        key = ex.frames_path if start is None else f"{ex.frames_path}|{start['path']}#{int(start['index'])}"
+        if lag is not None:
+            key += f"|lag:{lag['path']}#{int(lag['index'])}"
+        if key in self._cache:
+            return self._cache[key]
+        own = load_frames(self._resolve(ex.frames_path))
+        if lag is not None:  # LFM3 option: [stored instant at now - lag, now]
+            own = [load_frames(self._resolve(lag["path"]))[int(lag["index"])], own[-1]]
+        ims = frames_to_images(own, self.cfg)
+        if start is not None:  # LFM3 option: the option-start frame first (oldest first), same camera(s) and size
+            f0 = load_frames(self._resolve(start["path"]))[int(start["index"])]
+            ims = frames_to_images([f0], replace(self.cfg, n_frames=1)) + ims
         if self.cache_images:
-            self._cache[ex.frames_path] = ims
+            self._cache[key] = ims
         return ims
 
     def get(self, i: int, rng: np.random.Generator | None = None) -> tuple[ArbiterPrompt, PromptTargets]:
@@ -114,11 +148,15 @@ class LabeledDataset:
             pr = self.proprio[i]
             if pr is not None:
                 ptxt = proprio_text(pr["w"], pr["ee"], pr["lags"], rng=rng)
-        prompt = build_prompt_from_parts(ex.goal, ex.subgoal, self.images(ex), ex.options, cur, self.cfg, rng,
+        start = self.start_frames[i] if self.cfg.start_frame else None
+        lag = self.lag_frames[i] if self.cfg.frame_lag_steps else None
+        prompt = build_prompt_from_parts(ex.goal, ex.subgoal, self.images(ex, start, lag), ex.options, cur, self.cfg, rng,
                                          proprio=ptxt)
         tgt = targets_for(prompt, ex.q_hat, ex.on_track, ex.goal_reached, ex.no_option, full_options=ex.options)
         if self.aux_names:
             tgt.aux, tgt.aux_valid = self.aux[i]
+        if self.happening:
+            tgt.happening = self.happening_y[i]
         if self.recovery_row_weight != 1.0 and len(tgt.q):
             if prompt.options[int(np.argmax(tgt.q))].kind == "recovery":
                 tgt.row_weight = self.recovery_row_weight

@@ -183,6 +183,8 @@ def main(argv=None):
                     help="d1 = LiquidAI d1-2B (cove/arbiter/model_d1.py); glide = fastino GLiDE-2B (model_glide.py)")
     ap.add_argument("--config", default=None, help="d1: arbiter yaml (model.* settings); --model/--revision override")
     ap.add_argument("--d1-compile", action="store_true", help="d1: merge LoRA, then the runtime's torch.compile")
+    ap.add_argument("--choice-permutations", type=int, default=None, help="d1, N1: M copies of the choice question")
+    ap.add_argument("--permutation-mean", default="prob", choices=["prob", "logit"], help="d1, N1")
     ap.add_argument("--d1-calibration", default="raw", choices=["raw", "shipped"])
     ap.add_argument("--tiny-d1", nargs=2, metavar=("SRC_DIR", "TOKENIZER_DIR"), default=None, help=argparse.SUPPRESS)
     ap.add_argument("--glide-merge", action="store_true", help="glide: merge the LoRA into the base weights")
@@ -221,6 +223,8 @@ def main(argv=None):
                 over = {k: v for k, v in (("repo", args.model), ("revision", args.revision)) if v}
                 model = d1_from_config(cfg, lora_dir=args.lora, calibration=args.d1_calibration,
                                        compile=args.d1_compile, **over)
+                if args.choice_permutations:
+                    model.set_choice_permutations(args.choice_permutations, args.permutation_mean)
         elif args.kind == "d1":
             pass  # one layout (packed); the same model for every --readout-modes entry
         elif args.kind == "glide" and model is None:

@@ -1,0 +1,87 @@
+# N2 option-as-question (on B) on data (b) = batch 1 + batch 2 (22,450 rows), VALIDATION ONLY. Launch:
+#   D1V_CFG=lfm3 D1V_LABELS=lfm3 D1V_SET=b12 bash scripts/remote/d1_sweep.sh r64ce_oaq
+# (train /workspace/data/r2_b12/labels/k1_proprio_lfm3/train.jsonl, val /workspace/data/r2/labels/v13_k1_proprio_lfm3/
+# val.jsonl = the same rows as the plain files plus the start_frame / happening records of scripts/lfm3_enrich_labels.py,
+# which the plain variants ignore). Base = sweep_b12_r32proj.yaml (LoRA r32/alpha 64 + projector, v4b recipe, eval_every
+# 1000). Changes from it: train.loss ce; LoRA r64 / alpha 128; model.readout oaq (K yes/no questions, one per
+# option with its full card, instead of one multiple-choice block). K + 3 > 16 questions -> the runtime packs 2 rows.
+# Results: docs/D1_NOTES.md section 10.
+model:
+  kind: d1
+  repo: LiquidAI/d1-2B
+  revision: 8d1a2371d74692795ed438fef5c425f2978c80f0
+  device: cuda:0
+  readout: oaq               # N2: one noul per option ("would <option> succeed now?"), P(yes) = q
+  readout_mode: packed       # one sequence per state (train_lora reads est_sec_per_example_packed)
+  q_mode: sigmoid
+  calibration: raw           # fine-tune: raw logits + our temperatures.json
+  readout_dtype: float32     # LM head rows of yes/no applied in fp32 (shipped runtime: model dtype; parity reports both)
+  option_list: names         # the state lists the options by name (no_option reads the state); cards in the choice
+  set_size: null             # the checkpoint's d1_set_size (16); 4 questions -> one packed sequence
+  flash: auto                # off = masked SDPA instead of flash varlen (escape hatch, same math)
+  compile: false
+  fuse_projections: false    # LoRA needs the separate linears (zero-shot configs fuse, as served)
+  cache_dir: null
+  cpu_threads: 8
+prompt:
+  n_frames: 2
+  stereo: false
+  image_hw:
+  - 256
+  - 256
+  max_options: 16
+  subset_min: 4
+  subset_max: 16
+  include_done_when: true
+  include_option_list_in_noul: true
+  packed_style: terse        # unused by d1 (d3 packed prompt only)
+  proprio: true
+lora:
+  r: 64
+  alpha: 128
+  dropout: 0.05
+  # every linear of the LFM3 text backbone (attention q/k/v/o, short-conv in_proj/out_proj, MLP w1/w2/w3);
+  # not the per-head gate_proj (2048->16), the vision tower or the projector. See docs/D1_NOTES.md.
+  target_modules: (.*language_model.*\.(q_proj|k_proj|v_proj|o_proj|in_proj|out_proj|w1|w2|w3)|.*multi_modal_projector\.linear_[12])$
+train:
+  loss: ce                 # LFM3: cross-entropy of each read answer (losses.ce_terms); temperature refit unchanged
+  lr: 0.0001
+  affine_lr: 0.01
+  weight_decay: 0.0
+  batch_size: 2
+  grad_accum: 4
+  epochs: 2
+  max_steps: null
+  warmup_steps: 20
+  grad_clip: 1.0
+  bf16: true
+  gradient_checkpointing: true
+  seed: 0
+  log_every: 10
+  eval_every: 1000          # b12 retrain: 5 mid-run val passes instead of 28 (selection only; final/ + refit unchanged)
+  keep_checkpoints: 2
+  smoke_steps: 5
+  est_sec_per_example: 0.32   # unmeasured for d1: the smoke run (train_lora --smoke) replaces it
+  est_sec_per_example_packed: 0.32
+loss_weights:
+  choice: 1.0
+  on_track: 0.5
+  goal_reached: 1.0
+  no_option: 0.5
+calibration:
+  objective: nll
+switching:
+  margin: 0.15
+  patience: 3
+  min_dwell: 2
+  on_track_threshold: 0.25
+  off_track_patience: 2
+  goal_threshold: 0.8
+  goal_patience: 2
+  no_option_threshold: 0.7
+  no_option_patience: 2
+  min_alt_q: 0.2
+  escalate_on_argmax: false
+gates:
+  latency_p95_ms: 80
+  ece_max: 0.1

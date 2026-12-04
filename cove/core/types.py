@@ -244,6 +244,9 @@ class ArbiterInput:
     # v4b: the robot's OWN readings as short text (gripper width + TCP position history, cove.data.proprio);
     # rendered only when PromptConfig.proprio is set. Never object/target/contact information.
     proprio: str | None = None
+    # LFM3 option: the latest frame at or before the start of the running option (used only when
+    # PromptConfig.start_frame is set; None when nothing runs -> the latest frame is repeated)
+    start_frame: Frames | None = None
 
 
 @dataclass

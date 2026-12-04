@@ -45,7 +45,7 @@ from cove.core.types import Option
 
 from .heads import YESNO, HeadOutput, QMode
 from .model import LRU, image_key
-from .prompt import YESNO_QUESTIONS, ArbiterPrompt, option_text
+from .prompt import HAPPENING_CLASSES, HAPPENING_INSTRUCTIONS, YESNO_QUESTIONS, ArbiterPrompt, option_text
 
 D1_REPO = "LiquidAI/d1-2B"
 # main at 2026-12-03, the revision whose source docs/D1_NOTES.md describes (pinned so the prompt cannot change).
@@ -64,8 +64,12 @@ D1_CHOICE_SINGLE_INSTRUCTIONS = (
     "The pictures are the robot's head-camera frames, oldest first. Which option should the robot run now to make "
     "progress toward the subgoal? Pick the option most likely to succeed from the current state."
 )
-READOUTS = ("multiple", "softmax")
-VARIANT_DEFAULTS = {"yesno_context": "none", "question_order": "choice_first"}  # adapters saved before the sweep
+READOUTS = ("multiple", "softmax", "oaq")  # oaq = N2, option-as-question: one yes/no question per option
+D1_OAQ_INSTRUCTIONS = ("The pictures are the robot's head-camera frames, oldest first. If the robot started this option "
+                       "now, would it succeed and make progress toward the subgoal? Option {name}: {text}")
+D1_OAQ_CRITERIA = {"true": "it would succeed and make progress", "false": "it would fail or not help"}
+VARIANT_DEFAULTS = {"yesno_context": "none", "question_order": "choice_first",  # adapters saved before the sweep
+                    "happening_question": False}
 CALIBRATIONS = ("raw", "shipped")
 
 
@@ -132,8 +136,25 @@ def _yesno_context(p: ArbiterPrompt, names: Sequence[str]) -> str:
     return f"Subgoal: {p.subgoal} {run}"
 
 
+PERMUTATION_MEANS = ("prob", "logit")
+
+
+def choice_permutation(K: int, m: int) -> list[int]:
+    """N1: presented position -> original option index for ensemble member ``m`` (0 = identity; else a fixed
+    seeded shuffle of K, the same for every prompt with K options)."""
+    if m == 0:
+        return list(range(K))
+    return [int(i) for i in np.random.default_rng(7919 * m + K).permutation(K)]
+
+
+def happening_question() -> dict:
+    """LFM3 option: the "what is happening" plain choice (codes A.., one slot, softmax over the classes)."""
+    return {"type": "choice", "instructions": HAPPENING_INSTRUCTIONS, "criteria": dict(HAPPENING_CLASSES)}
+
+
 def d1_questions(p: ArbiterPrompt, readout: str = "multiple", include_done_when: bool = True,
-                 yesno_context: str = "none", question_order: str = "choice_first") -> dict[str, dict]:
+                 yesno_context: str = "none", question_order: str = "choice_first",
+                 happening: bool = False, choice_permutations: int = 1) -> dict[str, dict]:
     """Our four questions in d1's API JSON (the same dicts ``model.system_one`` takes), in packing order.
     Defaults = the baseline layout; ``yesno_context`` / ``question_order`` are validation-sweep variants."""
     if yesno_context not in YESNO_CONTEXTS or question_order not in QUESTION_ORDERS:
@@ -145,9 +166,17 @@ def d1_questions(p: ArbiterPrompt, readout: str = "multiple", include_done_when:
                   "criteria": dict(zip(names, texts))}
     elif readout == "softmax":
         choice = {"type": "choice", "instructions": D1_CHOICE_SINGLE_INSTRUCTIONS, "criteria": dict(zip(names, texts))}
+    elif readout == "oaq":
+        choice = None
+        if choice_permutations > 1:
+            raise ValueError("choice_permutations needs the multiple-choice readout")
     else:
         raise ValueError(f"readout must be one of {READOUTS}, not {readout!r}")
-    qs = {"choice": choice}
+    if choice is None:  # N2: K yes/no questions, each carrying its option's full card (presented order)
+        qs = {f"opt{k}": {"type": "noul", "instructions": D1_OAQ_INSTRUCTIONS.format(name=n, text=t),
+                          "criteria": dict(D1_OAQ_CRITERIA)} for k, (n, t) in enumerate(zip(names, texts))}
+    else:
+        qs = {"choice": choice}
     for key in YESNO:
         instr, false_text, true_text = YESNO_QUESTIONS[key]
         if yesno_context == "done_when" and key in ("on_track", "goal_reached"):
@@ -155,13 +184,19 @@ def d1_questions(p: ArbiterPrompt, readout: str = "multiple", include_done_when:
         qs[key] = {"type": "noul", "instructions": instr,
                    "criteria": {"true": _strip_yes_no(true_text), "false": _strip_yes_no(false_text)}}
     if question_order == "yesno_first":
-        qs = {k: qs[k] for k in (*YESNO, "choice")}
+        qs = {k: qs[k] for k in (*YESNO, *[k for k in qs if k not in YESNO])}
+    for m in range(1, int(choice_permutations)):  # N1: the same choice question, options in another fixed order
+        perm = choice_permutation(len(names), m)
+        qs[f"choice_p{m}"] = dict(choice, criteria={names[i]: texts[i] for i in perm})
+    if happening:  # always last, so the four Switcher questions keep their order
+        qs["happening"] = happening_question()
     return qs
 
 
 def d1_request(p: ArbiterPrompt, readout: str = "multiple", option_list: str = "names",
                include_done_when: bool = True, yesno_context: str = "none",
-               question_order: str = "choice_first") -> tuple[str, dict[str, dict], list[Any]]:
+               question_order: str = "choice_first", happening: bool = False,
+               choice_permutations: int = 1) -> tuple[str, dict[str, dict], list[Any]]:
     """(state, questions, media) for one prompt; media are PIL images tagged with a content key (pixel cache)."""
     names = option_names(p.options)
     media = []
@@ -173,7 +208,8 @@ def d1_request(p: ArbiterPrompt, readout: str = "multiple", option_list: str = "
             pil.info["cove_key"] = image_key(im)
             media.append(pil)
     return (d1_state(p, names, option_list),
-            d1_questions(p, readout, include_done_when, yesno_context, question_order), media)
+            d1_questions(p, readout, include_done_when, yesno_context, question_order, happening,
+                         choice_permutations), media)
 
 
 # ==========================================================================
@@ -306,9 +342,12 @@ class D1Encoder:
     readout_mode = "packed"  # one sequence per state (bench_latency labels rows with it)
 
     def __init__(self, rt: D1Runtime, engine, readout: str = "multiple", option_list: str = "names",
-                 include_done_when: bool = True, yesno_context: str = "none", question_order: str = "choice_first"):
+                 include_done_when: bool = True, yesno_context: str = "none", question_order: str = "choice_first",
+                 happening: bool = False):
         if readout not in READOUTS:
             raise ValueError(f"readout must be one of {READOUTS}")
+        self.happening = bool(happening)
+        self.choice_permutations = 1  # N1 (inference only): D1Adapter.set_choice_permutations
         self.rt, self.engine, self.readout, self.option_list = rt, engine, readout, option_list
         self.include_done_when = include_done_when
         self.yesno_context, self.question_order = yesno_context, question_order
@@ -320,7 +359,7 @@ class D1Encoder:
 
     def request(self, p: ArbiterPrompt):
         state, qs, media = d1_request(p, self.readout, self.option_list, self.include_done_when, self.yesno_context,
-                                      self.question_order)
+                                      self.question_order, self.happening, self.choice_permutations)
         return state, qs, media
 
     def questions(self, qs: dict[str, dict]) -> list:
@@ -391,14 +430,14 @@ class D1Adapter(_module_base()):
                  readout: str = "multiple", calibration_mode: str = "raw", readout_dtype: str = "float32",
                  option_list: str = "names", include_done_when: bool = True, set_size: int | None = None,
                  flash: str = "auto", revision: str | None = None, fuse_projections: bool = False,
-                 yesno_context: str = "none", question_order: str = "choice_first"):
+                 yesno_context: str = "none", question_order: str = "choice_first", happening_question: bool = False):
         super().__init__()
         torch = _torch()
         if calibration_mode not in CALIBRATIONS:
             raise ValueError(f"calibration_mode must be one of {CALIBRATIONS}")
         if readout == "softmax" and q_mode != "softmax":
             raise ValueError("the plain-choice readout is a softmax: q_mode must be 'softmax'")
-        if readout == "multiple" and q_mode == "softmax":
+        if readout in ("multiple", "oaq") and q_mode == "softmax":
             raise ValueError("the multiple-choice readout is independent per option: q_mode must be a sigmoid mode")
         self.backbone = backbone  # the checkpoint's D1Model (Lfm3VlForConditionalGeneration + System One)
         self.rt = rt or D1Runtime.of_model(backbone)
@@ -414,7 +453,7 @@ class D1Adapter(_module_base()):
         if self.fused:
             backbone.fuse_projections()
         self.encoder = D1Encoder(self.rt, self.engine, readout, option_list, include_done_when, yesno_context,
-                                 question_order)
+                                 question_order, happening_question)
         self.q_mode: QMode = q_mode
         self.calibration_mode = calibration_mode
         self.readout_dtype = readout_dtype
@@ -424,7 +463,8 @@ class D1Adapter(_module_base()):
         self.meta: dict[str, Any] = {"readout": readout, "option_list": option_list, "readout_dtype": readout_dtype,
                                      "include_done_when": include_done_when, "set_size": self.engine.set_size,
                                      "attention": self.engine.attention, "fused_projections": self.fused}
-        for k, v in (("yesno_context", yesno_context), ("question_order", question_order)):
+        for k, v in (("yesno_context", yesno_context), ("question_order", question_order),
+                     ("happening_question", bool(happening_question))):
             if v != VARIANT_DEFAULTS[k]:
                 self.meta[k] = v
 
@@ -502,8 +542,21 @@ class D1Adapter(_module_base()):
         B, Kmax = batch.n_prompts, max(batch.K)
         c_idx, c_opt, c_slot, y_idx, y_q, y_slot = [], [], [], [], [], []
         native: list[tuple[int, int]] = []  # (prompt, slot) of a plain-choice slot
+        hap: list[tuple[int, int]] = []  # (prompt, slot) of the "what is happening" slot (LFM3 option)
+        perm_reads: list[tuple[int, int, int, int]] = []  # N1: (member m, prompt, original option index, slot)
         for s, (_, _, i, key, j) in enumerate(batch.slots):
-            if key == "choice":
+            if key == "happening":
+                hap.append((i, s))
+            elif key.startswith("opt"):  # N2: option-as-question, key opt<k> = presented option k
+                c_idx.append(i)
+                c_opt.append(int(key[3:]))
+                c_slot.append(s)
+            elif key.startswith("choice_p"):
+                if batch.readout != "multiple":
+                    raise ValueError("choice_permutations needs the multiple-choice readout")
+                m = int(key[len("choice_p"):])
+                perm_reads.append((m, i, choice_permutation(batch.K[i], m)[j], s))
+            elif key == "choice":
                 if batch.readout == "multiple":
                     c_idx.append(i)
                     c_opt.append(j)
@@ -524,12 +577,56 @@ class D1Adapter(_module_base()):
             scores = codes[s][cols].max(-1).values  # each option's best token form
             choice = choice.index_put((L([i] * K), L(list(range(K)))), scores)
         yesno = torch.zeros(B, len(YESNO), device=dev).index_put((L(y_idx), L(y_q)), odds[L(y_slot)])
+        if perm_reads:
+            choice = self._permutation_mean(choice, odds, perm_reads, B, Kmax, L)
+        happening = None
+        if hap:
+            C = len(HAPPENING_CLASSES)
+            hcols = torch.as_tensor(batch.choice_cols[C], device=dev)
+            happening = torch.zeros(B, C, device=dev)
+            for i, s in hap:
+                happening = happening.index_put((L([i] * C), L(list(range(C)))), codes[s][hcols].max(-1).values)
         if self.calibration_mode == "shipped":
             choice, yesno = self._shipped(choice, yesno, batch)
         mask = torch.arange(Kmax, device=dev)[None] < L(batch.K)[:, None]
         self._mark("readout", t0)
         return HeadOutput(choice_logits=choice, choice_mask=mask, yesno_logits=yesno,
-                          choice_affine=self.choice_affine if self.q_mode != "softmax" else None)
+                          choice_affine=self.choice_affine if self.q_mode != "softmax" else None,
+                          happening_logits=happening)
+
+    def set_choice_permutations(self, M: int = 1, mean: str = "prob") -> None:
+        """N1 (inference only): ask the choice question M times in the same packed pass, options in M fixed orders
+        (identity + M-1 seeded shuffles), and combine the M reads per option. ``mean``: ``prob`` = the mean of the
+        post-affine P(yes) (mapped back to a raw logit, so ``choice_scores`` reproduces it), ``logit`` = the mean of
+        the raw logits. M + 3 (+ happening) questions must fit the set size (16)."""
+        if M < 1 or mean not in PERMUTATION_MEANS:
+            raise ValueError(f"choice_permutations >= 1 and mean in {PERMUTATION_MEANS}")
+        if M + 4 > (self.engine.set_size or 16):
+            raise ValueError(f"{M} choice copies + 4 questions exceed the set size {self.engine.set_size}")
+        self.encoder.choice_permutations = int(M)
+        self.permutation_mean = mean
+        self.last_members = []  # per batch: (M, B, Kmax) post-affine member scores (offline_eval reads them)
+        if M > 1:
+            self.meta["choice_permutations"], self.meta["permutation_mean"] = int(M), mean
+        else:
+            self.meta.pop("choice_permutations", None)
+            self.meta.pop("permutation_mean", None)
+
+    def _permutation_mean(self, choice, odds, perm_reads, B: int, Kmax: int, L):
+        torch = _torch()
+        Mn = 1 + max(m for m, *_ in perm_reads)
+        mem = torch.zeros(Mn, B, Kmax, device=choice.device)
+        mem[0] = choice
+        mem = mem.index_put((L([r[0] for r in perm_reads]), L([r[1] for r in perm_reads]),
+                             L([r[2] for r in perm_reads])), odds[L([r[3] for r in perm_reads])])
+        a, b = (self.choice_affine[0], self.choice_affine[1]) if self.q_mode != "softmax" else (1.0, 0.0)
+        s = a * mem + b
+        if getattr(self, "last_members", None) is not None and not torch.is_grad_enabled():
+            self.last_members.append(s.detach().float().cpu().numpy())
+        if getattr(self, "permutation_mean", "prob") == "logit":
+            return mem.mean(0)
+        p = torch.sigmoid(s).mean(0).clamp(1e-7, 1 - 1e-7)
+        return (torch.log(p) - torch.log1p(-p) - b) / a
 
     def _shipped(self, choice, yesno, batch: D1Batch):
         """Logits whose sigmoid / softmax at temperature 1 are ``system_one``'s answers (inference only)."""
@@ -588,7 +685,7 @@ class D1Adapter(_module_base()):
             raise ValueError(f"{d}: not a d1 adapter (kind={meta.get('kind')!r})")
         if self.calibration_mode != "raw":
             raise ValueError("a fine-tuned d1 reads raw logits (its own temperatures.json): calibration_mode='raw'")
-        for k in ("readout", "option_list", "include_done_when", "yesno_context", "question_order"):
+        for k in ("readout", "option_list", "include_done_when", "yesno_context", "question_order", "happening_question"):
             if meta.get(k, VARIANT_DEFAULTS.get(k)) != self.meta.get(k, VARIANT_DEFAULTS.get(k)):
                 raise ValueError(f"{d}: trained with {k}={meta[k]!r}, this model uses {self.meta.get(k)!r}")
         if not hasattr(self, "_lora_cfg"):
@@ -632,7 +729,8 @@ class D1Adapter(_module_base()):
                         calibration_mode: str = "raw", cache_dir: str | None = None, readout_dtype: str = "float32",
                         option_list: str = "names", include_done_when: bool = True, set_size: int | None = None,
                         flash: str = "auto", compile: bool = False, fuse_projections: bool = False,
-                        yesno_context: str = "none", question_order: str = "choice_first") -> "D1Adapter":
+                        yesno_context: str = "none", question_order: str = "choice_first",
+                        happening_question: bool = False) -> "D1Adapter":
         """REMOTE ONLY (RTX 5090): downloads the checkpoint (code + weights) at ``revision``."""
         torch = _torch()
         from transformers import AutoModel, AutoTokenizer
@@ -650,7 +748,7 @@ class D1Adapter(_module_base()):
                 calibration_mode=calibration_mode, readout_dtype=readout_dtype, option_list=option_list,
                 include_done_when=include_done_when, set_size=set_size, flash=flash, revision=revision,
                 fuse_projections=fuse_projections and lora_dir is None, yesno_context=yesno_context,
-                question_order=question_order)
+                question_order=question_order, happening_question=happening_question)
         m.repo, m.revision = repo, revision
         if lora_dir is not None:
             m.load_lora(lora_dir)
@@ -667,7 +765,7 @@ def d1_from_config(cfg: dict, lora_dir: str | None = None, **over) -> D1Adapter:
     m = dict(cfg.get("model", {}))
     m.update(over)
     readout = m.get("readout", "multiple")
-    return D1Adapter.from_pretrained(
+    model = D1Adapter.from_pretrained(
         m.get("repo", D1_REPO), revision=m.get("revision", D1_REVISION), lora_dir=lora_dir,
         device=m.get("device", "cuda:0"), q_mode=m.get("q_mode") or ("softmax" if readout == "softmax" else "sigmoid"),
         readout=readout, calibration_mode=m.get("calibration", "raw"), cache_dir=m.get("cache_dir"),
@@ -675,7 +773,11 @@ def d1_from_config(cfg: dict, lora_dir: str | None = None, **over) -> D1Adapter:
         include_done_when=bool(cfg.get("prompt", {}).get("include_done_when", True)), set_size=m.get("set_size"),
         flash=m.get("flash", "auto"), compile=bool(m.get("compile", False)),
         fuse_projections=bool(m.get("fuse_projections", False)) and lora_dir is None,
-        yesno_context=m.get("yesno_context", "none"), question_order=m.get("question_order", "choice_first"))
+        yesno_context=m.get("yesno_context", "none"), question_order=m.get("question_order", "choice_first"),
+        happening_question=bool(m.get("happening_question", False)))
+    if int(m.get("choice_permutations", 1) or 1) > 1:  # N1, inference only
+        model.set_choice_permutations(int(m["choice_permutations"]), m.get("permutation_mean", "prob"))
+    return model
 
 
 # ==========================================================================
@@ -696,7 +798,8 @@ def load_runtime_package(src_dir: str | Path, name: str = "d1src") -> str:
 def tiny_d1_adapter(src_dir: str | Path, tokenizer_dir: str | Path, seed: int = 0, q_mode: QMode = "sigmoid",
                     readout: str = "multiple", calibration_mode: str = "raw", hidden: int = 32,
                     layer_types: Sequence[str] = ("conv", "full_attention", "conv", "sliding_attention"),
-                    option_list: str = "names", fuse_projections: bool = False) -> D1Adapter:
+                    option_list: str = "names", fuse_projections: bool = False,
+                    happening_question: bool = False, set_size: int | None = None) -> D1Adapter:
     """A randomly initialised 4-layer LFM3 TEXT model wrapped by the checkpoint's own System One classes, for CPU
     tests of the prompt layout, the readout, parity with ``system_one`` and gradient flow. Text-only (no vision
     tower): prompts must carry no images."""
@@ -733,4 +836,5 @@ def tiny_d1_adapter(src_dir: str | Path, tokenizer_dir: str | Path, seed: int = 
     calp = Path(src_dir) / "calibration.json"
     cal = rt.calibration.Calibration.load(calp) if calp.exists() else None
     return D1Adapter(backbone, tok, rt, calibration=cal, q_mode=q_mode, readout=readout,
-                     calibration_mode=calibration_mode, option_list=option_list, fuse_projections=fuse_projections)
+                     calibration_mode=calibration_mode, option_list=option_list, fuse_projections=fuse_projections,
+                     happening_question=happening_question, set_size=set_size)

@@ -43,6 +43,7 @@ class HeadOutput:
     yesno_logits: "torch.Tensor"  # (B, 3) float32 log-odds in YESNO order
     choice_affine: "torch.Tensor | None" = None  # (2,) [a, b] for sigmoid modes
     aux_logits: "torch.Tensor | None" = None  # (B, A) training-only auxiliary log-odds (v4a); never used at deploy
+    happening_logits: "torch.Tensor | None" = None  # (B, C) "what is happening" class scores (LFM3 option); not used by the Switcher
 
 
 @dataclass
@@ -56,6 +57,7 @@ class TargetBatch:
     aux: "torch.Tensor | None" = None  # (B, A) privileged auxiliary targets in {0, 1} (training only)
     aux_valid: "torch.Tensor | None" = None  # (B, A) bool
     row_weight: "torch.Tensor | None" = None  # (B,) choice-loss row weights; None = all 1 (the v4b recipe)
+    happening: "torch.Tensor | None" = None  # (B,) long class index of the "what is happening" label, -1 = none
 
 
 def choice_scores(head: HeadOutput, q_mode: QMode):

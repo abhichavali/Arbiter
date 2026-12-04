@@ -272,6 +272,7 @@ class _Env:
     lop_fired: dict = field(default_factory=dict)  # skill -> number of mask firings
     tipped: dict = field(default_factory=dict)  # PRIVILEGED, trace-only (round 2): tipped(obj) of the task's orientable objects
     chunk_start: int | None = None
+    start_frame: Any = None  # LFM3 option: latest frame at the running option's start (ArbiterInput.start_frame)
     chunk_steps: list[int] = field(default_factory=list)  # durations of finished / interrupted chunks
     starts: list[tuple[int, tuple]] = field(default_factory=list)  # (step, option key) per start
     n_options: list[int] = field(default_factory=list)
@@ -570,6 +571,7 @@ def _start(runner: OptionRunner, env: _Env, e: int, opt: Option, t: int = 0) -> 
     runner.assign([e], opt.skill, dict(opt.params))
     env.running = opt
     env.chunk_start = t
+    env.start_frame = env.frames[-1] if env.frames else None
     env.starts.append((t, _okey(opt)))
     env.n_switch += 1
 
@@ -624,7 +626,7 @@ def _tick(sim, envs: list[_Env], active: list[int], t: int, tick: int, st, metho
                     if cur is not None and cur not in {o.id for o in opts}:
                         cur = None
         xs[e] = ArbiterInput(env.goal, os_.subgoal, list(env.frames), opts, cur,
-                             proprio=proprio_for(env, t))
+                             proprio=proprio_for(env, t), start_frame=env.start_frame if cur is not None else None)
         env.n_options.append(len(os_.options))
     # ---- decide (batched where the arbiter supports it and is shared) ----
     outs: dict[int, ArbiterOutput] = {}

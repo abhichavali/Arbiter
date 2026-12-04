@@ -26,6 +26,10 @@ def main() -> int:
                     continue
                 d = json.loads(line)
                 d["frames_path"] = str((base / d["frames_path"]).resolve())
+                if d.get("start_frame"):  # LFM3 option record (scripts/lfm3_enrich_labels.py)
+                    d["start_frame"]["path"] = str((base / d["start_frame"]["path"]).resolve())
+                for rec in (d.get("lag_frames") or {}).values():
+                    rec["path"] = str((base / rec["path"]).resolve())
                 f.write(json.dumps(d) + "\n")
                 n += 1
     print(f"wrote {out}: {n} examples")

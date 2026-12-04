@@ -40,7 +40,7 @@ import yaml
 
 from .calibration import collect_logits, fit_temperatures, apply_temperatures, save_temperatures
 from .dataset import LabeledDataset
-from .losses import LossWeights, brier_loss
+from .losses import LOSSES, LossWeights, decision_loss
 from .prompt import PromptConfig
 
 REPO = Path(__file__).resolve().parents[2]
@@ -118,6 +118,8 @@ def build_model(cfg: dict, args) -> Any:
 
         if cfg.get("aux", {}).get("targets"):
             raise ValueError("model.kind glide has no aux readout")
+        if m.get("happening_question"):
+            raise NotImplementedError("model.happening_question is implemented for model.kind d1 only")
         model = glide_from_config(cfg)
     elif m.get("kind", "d3") != "d3":
         raise ValueError(f"unknown model.kind {m.get('kind')!r} (d3 | d1 | glide)")
@@ -167,6 +169,32 @@ def aux_eval(model, ds: LabeledDataset, batch_size: int) -> dict:
                   "brier": float(((p - y) ** 2).mean()),
                   "base_rate": float(y.mean()), "majority_acc": float(max(y.mean(), 1 - y.mean()))}
     return out
+
+
+def happening_eval(model, ds: LabeledDataset, batch_size: int) -> dict:
+    """LFM3 option: val accuracy / confusion of the "what is happening" readout vs the majority class."""
+    import torch
+
+    was = model.training
+    model.eval()
+    P, Y = [], []
+    with torch.no_grad():
+        for prompts, tgt in ds.batches(batch_size, None, shuffle=False, augment=False):
+            head = model(model.encode(prompts))
+            P.append(head.happening_logits.float().argmax(-1).cpu().numpy())
+            Y.append(tgt.happening.numpy())
+    model.train(was)
+    P, Y = np.concatenate(P), np.concatenate(Y)
+    v = Y >= 0
+    if not v.any():
+        return {"n": 0}
+    C = int(max(P.max(), Y.max())) + 1
+    conf = np.zeros((C, C), int)
+    for y, p in zip(Y[v], P[v]):
+        conf[y, p] += 1
+    maj = np.bincount(Y[v]).max() / v.sum()
+    return {"n": int(v.sum()), "acc": float((P[v] == Y[v]).mean()), "majority_acc": float(maj),
+            "confusion_true_by_pred": conf.tolist()}
 
 
 @dataclass
@@ -249,9 +277,13 @@ def train(cfg: dict, budget: dict, args, model=None) -> dict:
     pcfg = prompt_config(cfg)
     aux_names = cfg.get("aux", {}).get("targets", [])
     rrw = float(t_cfg.get("recovery_row_weight", 1.0))  # 1 = the v4b recipe (validation sweep knob)
-    train_ds = (LabeledDataset(args.train, pcfg, aux_names=aux_names, recovery_row_weight=rrw) if rrw != 1.0
-                else LabeledDataset(args.train, pcfg, aux_names=aux_names))
-    val_ds = LabeledDataset(args.val, pcfg, aux_names=aux_names) if args.val else None
+    if str(t_cfg.get("loss", "brier")) not in LOSSES:
+        raise ValueError(f"train.loss must be one of {LOSSES}, not {t_cfg.get('loss')!r}")
+    hap = bool(cfg.get("model", {}).get("happening_question", False))  # LFM3 option (model_d1 / model_glide)
+    dkw = {"happening": True} if hap else {}
+    train_ds = (LabeledDataset(args.train, pcfg, aux_names=aux_names, recovery_row_weight=rrw, **dkw) if rrw != 1.0
+                else LabeledDataset(args.train, pcfg, aux_names=aux_names, **dkw))
+    val_ds = LabeledDataset(args.val, pcfg, aux_names=aux_names, **dkw) if args.val else None
     bs, accum = int(t_cfg.get("batch_size", 2)), int(t_cfg.get("grad_accum", 4))
     epochs = float(t_cfg.get("epochs", 1))
     max_steps = t_cfg.get("max_steps")
@@ -303,6 +335,7 @@ def train(cfg: dict, budget: dict, args, model=None) -> dict:
         print(f"[train_lora] resumed at step {st.step} (epoch {st.epoch}, {st.gpu_seconds / 3600:.2f} GPU-h so far)")
     ledger = GpuLedger(args.ledger or gpu_cfg.get("ledger_path", "runs/gpu_ledger.jsonl"), run_id=out.name)
     weights = LossWeights(**cfg.get("loss_weights", {}))
+    loss_kind = str(t_cfg.get("loss", "brier"))  # brier = the v4b recipe; ce = LFM3's cross-entropy (losses.ce_terms)
     q_mode = getattr(model, "q_mode", "sigmoid")
     amp = torch.autocast("cuda", dtype=torch.bfloat16, enabled=on_cuda and bool(t_cfg.get("bf16", True)))
 
@@ -343,7 +376,7 @@ def train(cfg: dict, budget: dict, args, model=None) -> dict:
             for (prompts, tgt), last in _lookahead(batches):
                 with amp:
                     head = model(model.encode(prompts))
-                lo = brier_loss(head, tgt, q_mode, weights)
+                lo = decision_loss(head, tgt, q_mode, weights, kind=loss_kind)
                 (lo.total / accum).backward()
                 pending += 1
                 n_micro += 1
@@ -438,6 +471,10 @@ def train(cfg: dict, budget: dict, args, model=None) -> dict:
                                                                      "temperatures": temps}, indent=2))
         result.update(val_uncal=met0["brier_total"], val_top1=met1["choice"]["top1"], temps=temps,
                       val_ece_choice=met1["choice"]["ece"])
+        if hap:
+            hm = happening_eval(model, val_ds, bs)
+            (out / "final" / "happening_val_metrics.json").write_text(json.dumps(hm, indent=2))
+            result["happening_val"] = hm
         if aux_names:
             aux_met = aux_eval(model, val_ds, bs)
             (out / "final" / "aux_val_metrics.json").write_text(json.dumps(aux_met, indent=2))

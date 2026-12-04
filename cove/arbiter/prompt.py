@@ -23,7 +23,7 @@ Training augmentation: random option subsets and random option orders
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Sequence
 
 import numpy as np
@@ -71,6 +71,21 @@ YESNO_QUESTIONS: dict[str, tuple[str, str, str]] = {
     ),
 }
 
+# LFM3 option: the "what is happening" choice (skill-monitor style), trained from simulator events
+# (scripts/lfm3_enrich_labels.py). Class order = the target index. Asked LAST in the packed request; the Switcher never
+# reads it.
+HAPPENING_INSTRUCTIONS = "What is happening in the most recent frames?"
+HAPPENING_CLASSES: tuple[tuple[str, str], ...] = (
+    ("as_planned", "everything is going as planned"),
+    ("dropped", "the held object was dropped or slipped out of the gripper"),
+    ("target_moved", "the target or destination was moved"),
+    ("contact", "something was pushed or bumped by an unplanned contact"),
+    ("tipped", "an object tipped over"),
+)
+# simulator disturbance kind (collect.disturb_kinds) -> class name
+HAPPENING_OF_EVENT = {"slip": "dropped", "move_target": "target_moved", "push": "contact", "ee_bump": "contact",
+                      "tip": "tipped"}
+
 TERSE_CHECKS = {
     "on_track": "Is the running option on track?",
     "goal_reached": "Is the subgoal reached?",
@@ -97,6 +112,13 @@ class PromptConfig:
     subset_max: int = 32
     shuffle: bool = True
     always_keep: tuple[str, ...] = (ESCALATE_SKILL, SAFE_SKILL)  # skills kept in every subset
+    # LFM3 option: one more frame BEFORE the n_frames instants, the frame at the start of the running option (rows
+    # need a ``start_frame`` record, scripts/lfm3_enrich_labels.py; a copy of the latest frame when nothing runs)
+    start_frame: bool = False
+    # LFM3 option: with n_frames 2, the older frame is the stored instant ``frame_lag_steps`` sim steps before now
+    # (24 = 0.48 s at 50 Hz, LFM3's "0.5 s ago") instead of the previous render (6 steps). Rows need a
+    # ``lag_frames`` record (scripts/lfm3_enrich_labels.py --lags); at runtime ArbiterInput.frames must reach back.
+    frame_lag_steps: int | None = None
 
 
 @dataclass
@@ -176,13 +198,18 @@ def option_text(o: Option, include_done_when: bool = True) -> str:
     return t
 
 
+START_FRAME_NOTE = " The first is from when the running option started (a copy of the latest if nothing runs)."
+
+
 def state_text(goal: str, subgoal: str, current: Option | None, n_instants: int, stereo: bool,
-               option_list: Sequence[str] | None = None, proprio: str | None = None) -> str:
+               option_list: Sequence[str] | None = None, proprio: str | None = None,
+               start_frame: bool = False) -> str:
     lines = [
         f"Goal: {goal}",
         f"Subgoal: {subgoal}",
         "Currently running: " + (option_text(current) if current is not None else "nothing"),
-        f"Frames: {n_instants} instant(s), oldest first" + (", each a left/right stereo pair." if stereo else "."),
+        f"Frames: {n_instants} instant(s), oldest first" + (", each a left/right stereo pair." if stereo else ".")
+        + (START_FRAME_NOTE if start_frame else ""),
     ]
     if proprio:
         lines.append(proprio)
@@ -255,9 +282,29 @@ def choose_presentation(options: Sequence[Option], cfg: PromptConfig, rng: np.ra
     return chosen
 
 
+def lagged_frames(frames: Sequence[Frames], lag: int) -> list[Frames]:
+    """[latest frame at or before now - lag (else the oldest held), now] from a frame history with step stamps."""
+    fs = list(frames)
+    if not fs:
+        return []
+    now = int(np.asarray(fs[-1].step).ravel()[0])
+    old = [f for f in fs if int(np.asarray(f.step).ravel()[0]) <= now - lag]
+    return [old[-1] if old else fs[0], fs[-1]]
+
+
 def build_prompt(x: ArbiterInput, cfg: PromptConfig = PromptConfig(),
                  rng: np.random.Generator | None = None) -> ArbiterPrompt:
-    images = frames_to_images(x.frames, cfg)
+    if cfg.frame_lag_steps:
+        if cfg.n_frames != 2:
+            raise ValueError("prompt.frame_lag_steps needs n_frames 2")
+        images = frames_to_images(lagged_frames(x.frames, int(cfg.frame_lag_steps)), cfg)
+    else:
+        images = frames_to_images(x.frames, cfg)
+    if cfg.start_frame:  # LFM3 option: the option-start frame first; a copy of the latest frame when nothing runs
+        f0 = x.start_frame if (x.start_frame is not None and x.current_option_id is not None) else \
+            (list(x.frames)[-1] if x.frames else None)
+        if f0 is not None:
+            images = frames_to_images([f0], replace(cfg, n_frames=1)) + images
     return build_prompt_from_parts(x.goal, x.subgoal, images, x.options, x.current_option_id, cfg, rng,
                                    proprio=x.proprio if cfg.proprio else None)
 
@@ -273,9 +320,11 @@ def build_prompt_from_parts(goal: str, subgoal: str, images: list[np.ndarray], o
     texts = [option_text(o, cfg.include_done_when) for o in shown]
     n_inst = len(images) // (2 if cfg.stereo else 1) if images else 0
     proprio = proprio if cfg.proprio else None
-    base_state = state_text(goal, subgoal, current, n_inst, cfg.stereo, proprio=proprio)
+    sf = bool(cfg.start_frame)
+    base_state = state_text(goal, subgoal, current, n_inst, cfg.stereo, proprio=proprio, start_frame=sf)
     list_state = state_text(goal, subgoal, current, n_inst, cfg.stereo,
-                            option_list=texts if cfg.include_option_list_in_noul else None, proprio=proprio)
+                            option_list=texts if cfg.include_option_list_in_noul else None, proprio=proprio,
+                            start_frame=sf)
     qs = [Question("choice", "choice", CHOICE_INSTRUCTIONS, texts, base_state)]
     for key in YESNO:
         instr, f, t = YESNO_QUESTIONS[key]
@@ -333,6 +382,7 @@ class PromptTargets:
     aux: "np.ndarray | None" = None  # (A,) privileged auxiliary targets (training only, v4a)
     aux_valid: "np.ndarray | None" = None  # (A,) bool
     row_weight: float = 1.0  # choice-loss weight of this row (1 = the v4b recipe; train_lora recovery_row_weight)
+    happening: int | None = None  # LFM3 option: class index of "what is happening" (-1 = unlabeled; None = not asked)
 
 
 def targets_for(prompt: ArbiterPrompt, q_hat: np.ndarray, on_track: float, goal_reached: float,

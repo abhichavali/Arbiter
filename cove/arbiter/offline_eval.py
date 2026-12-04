@@ -32,6 +32,7 @@ correlated). Per-row arrays go to ``<out>.npz`` for ``compare`` (paired, same ro
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import hashlib
 import json
 import sys
@@ -181,6 +182,8 @@ def build(kind: str, cfg: dict, args):
         else:
             model = d1_from_config(cfg, lora_dir=args.adapter, calibration="raw", readout=readout, q_mode=q_mode,
                                    compile=False)
+        if getattr(args, "choice_permutations", None):  # N1: in-pass permutation ensemble (inference only)
+            model.set_choice_permutations(args.choice_permutations, args.permutation_mean)
         info = {"repo": model.repo, "revision": model.revision, **model.meta,
                 "shipped_temperature": model.shipped.temperature}
         shipped = None
@@ -262,14 +265,22 @@ def run(args) -> dict:
     if args.images != "normal":  # diagnostic only: does the model use the frames? (text, options, labels unchanged)
         real = ds.images
 
-        def grey(ex):
-            return [np.full_like(im, 128) for im in real(ex)]
+        def grey(ex, *a):
+            return [np.full_like(im, 128) for im in real(ex, *a)]
 
         ds.images = grey
     t0 = time.time()
     model, q_mode, shipped_fn, info = build(kind, cfg, args)
     load_s = time.time() - t0
     t1 = time.time()
+    n_tok = []
+    enc = getattr(model, "encode", None)
+    if kind == "d1" and enc is not None:  # tokens per packed state (N1 / LFM3 options change it)
+        def counting(prompts, _enc=enc):
+            b = _enc(prompts)
+            n_tok.extend(len(s[2]) for s in b.seqs)
+            return b
+        model.encode = counting
     ls = collect_logits(model, ds.batches(args.bs, None, shuffle=False, augment=False), q_mode)
     collect_s = time.time() - t1
     ids = [ex.state_id for ex, _ in ds.items]
@@ -289,8 +300,27 @@ def run(args) -> dict:
            "prompt": {k: (list(v) if isinstance(v, tuple) else v) for k, v in pcfg.__dict__.items()},
            "batch_size": args.bs, "n_boot": args.n_boot, "seconds": {"load": load_s, "collect": collect_s},
            "variants": {}}
+    if n_tok:
+        res["tokens_per_state"] = {"mean": float(np.mean(n_tok)), "p50": float(np.median(n_tok)),
+                                   "max": int(np.max(n_tok)), "n": len(n_tok)}
     arrays = {"state_ids": np.array(ids), "choice_logits": ls.choice, "mask": ls.mask, "q_hat": ls.q,
               "yesno_logits": ls.yesno, "yesno_y": ls.yesno_y, "yesno_valid": ls.yesno_valid}
+    members = getattr(model, "last_members", None)
+    if members:  # N1: the other mean of the same M reads (post-affine scores), scored with the same temperatures
+        alt = "logit" if getattr(model, "permutation_mean", "prob") == "prob" else "prob"
+        Kx = ls.choice.shape[1]
+        s = np.concatenate([np.pad(x, ((0, 0), (0, 0), (0, Kx - x.shape[2]))) for x in members], axis=1)
+        if alt == "logit":
+            sc = s.mean(0)
+        else:
+            p = np.clip((1 / (1 + np.exp(-s))).mean(0), 1e-7, 1 - 1e-7)
+            sc = np.log(p) - np.log1p(-p)
+        from .calibration import apply_temperatures
+
+        ls_alt = replace(ls, choice=np.where(ls.mask, sc, 0.0))
+        q_alt, yn_alt = apply_temperatures(ls_alt, saved or {})
+        var[f"{'saved' if saved else 'raw'}_{alt}mean"] = (q_alt, yn_alt, saved or {})
+        arrays["choice_members"] = s
     for name, (q, yn, temps) in var.items():
         fns = metric_table(q, ls.q, ls.mask, yn, ls.yesno_y, ls.yesno_valid)
         res["variants"][name] = {"temperatures": temps,
@@ -379,13 +409,15 @@ def main(argv=None):
     r.add_argument("--kind", default=None, choices=["d1", "d3", "glide"], help="default: the config's model.kind (else d3)")
     r.add_argument("--adapter", default=None, help="LoRA dir (final/ or best/); none = zero-shot")
     r.add_argument("--zero-shot", action="store_true", help="explicit: no adapter")
-    r.add_argument("--readout", default=None, choices=["multiple", "softmax"], help="d1 only")
+    r.add_argument("--readout", default=None, choices=["multiple", "softmax", "oaq"], help="d1 only")
     r.add_argument("--temps", default=None, help="temperatures.json to use as 'saved' (default: the adapter's)")
     r.add_argument("--objective", default="nll", choices=["nll", "brier"])
     r.add_argument("--bs", type=int, default=2)
     r.add_argument("--limit", type=int, default=None)
     r.add_argument("--n-boot", type=int, default=1000)
     r.add_argument("--seed", type=int, default=0)
+    r.add_argument("--choice-permutations", type=int, default=None, help="d1 only, N1: M copies of the choice question")
+    r.add_argument("--permutation-mean", default="prob", choices=["prob", "logit"], help="d1 only, N1")
     r.add_argument("--images", default="normal", choices=["normal", "grey"], help="diagnostic: grey = frames -> 128")
     r.add_argument("--tiny-d1", nargs=2, metavar=("SRC_DIR", "TOKENIZER_DIR"), default=None, help=argparse.SUPPRESS)
     r.add_argument("--tiny-glide", default=None, metavar="SRC_DIR", help=argparse.SUPPRESS)
