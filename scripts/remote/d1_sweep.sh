@@ -6,6 +6,8 @@
 #   bash scripts/remote/d1_sweep.sh ctx img512 r32proj      # variants in order
 #   WAIT_FOR_QUEUE_EXIT=1 bash scripts/remote/d1_sweep.sh order lr2e4   # start after d1q prints QUEUE_EXIT
 #   bash scripts/remote/d1_sweep.sh latency:img512           # latency bench of a variant's adapter
+#   D1V_SET=b12 bash scripts/remote/d1_sweep.sh rec2         # retrain on batch 1 + 2 (configs/d1/sweep_b12_<v>.yaml,
+#                                                            # runs lora_b12_<v>, offline b12_<v>.json vs d1_b12 / d3_r2b)
 set -uo pipefail
 PERSIST="${PERSIST_DIR:-/workspace}"
 TREE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"  # before d1_env.sh, which cd's into /workspace/cove
@@ -16,8 +18,14 @@ say0() { printf '[d1_sweep] tree %s\n' "${TREE}"; }; say0
 export PYTHONUNBUFFERED=1 OMP_NUM_THREADS="${OMP_NUM_THREADS:-8}"
 RUNS="${PERSIST}/runs"; OUT="${D1V_OUT:-${RUNS}/d1v}"; LOGS="${D1V_LOGS:-${PERSIST}/logs/d1v}"  # box 2: runs/d1_sweep
 VAL="${PERSIST}/data/r2/labels/v13_k1_proprio/val.jsonl"
-TR="${PERSIST}/data/r2/labels/v13_k1_proprio/train.jsonl"
-REF=("${RUNS}/d1/offline/d1_b1.json" "${RUNS}/d1/offline/d3_r2a.json")
+SET="${D1V_SET:-b1}"
+case "${SET}" in
+  b1)  TR="${PERSIST}/data/r2/labels/v13_k1_proprio/train.jsonl"; PFX=""
+       REF=("${RUNS}/d1/offline/d1_b1.json" "${RUNS}/d1/offline/d3_r2a.json") ;;
+  b12) TR="${PERSIST}/data/r2_b12/labels/k1_proprio/train.jsonl"; PFX="b12_"
+       REF=("${RUNS}/d1/offline/d1_b12.json" "${RUNS}/d1/offline/d3_r2b.json") ;;
+  *) echo "D1V_SET must be b1 or b12"; exit 1 ;;
+esac
 mkdir -p "${OUT}/offline" "${OUT}/latency" "${LOGS}"
 say() { printf '[d1_sweep %s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 if [ "${WAIT_FOR_QUEUE_EXIT:-0}" = 1 ]; then
@@ -27,34 +35,34 @@ if [ "${WAIT_FOR_QUEUE_EXIT:-0}" = 1 ]; then
 fi
 
 variant() {
-  local v="$1" cfg="configs/d1/sweep_b1_$1.yaml" run="${OUT}/lora_$1"
+  local v="$1" cfg="configs/d1/sweep_${SET}_$1.yaml" run="${OUT}/lora_${PFX}$1"
   [ -f "${cfg}" ] || { say "no ${cfg}"; return 1; }
   if [ ! -s "${run}/final/val_metrics.json" ]; then
     say "train ${v}"
     "${D1_PY}" -m cove.arbiter.train_lora --config "${cfg}" --train "${TR}" --val "${VAL}" --out "${run}" \
-      >> "${LOGS}/train_${v}.log" 2>&1 || { say "train ${v} FAILED"; tail -n 20 "${LOGS}/train_${v}.log"; return 1; }
+      >> "${LOGS}/train_${PFX}${v}.log" 2>&1 || { say "train ${v} FAILED"; tail -n 20 "${LOGS}/train_${PFX}${v}.log"; return 1; }
     [ -d "${run}/best" ] && cp "${run}/final/temperatures.json" "${run}/best/" 2>/dev/null
   fi
-  local o="${OUT}/offline/b1_${v}.json"
+  local o="${OUT}/offline/${SET}_${v}.json"
   if [ ! -s "${o}" ]; then
     say "offline_eval ${v}"
     "${D1_PY}" -m cove.arbiter.offline_eval run --config "${cfg}" --val "${VAL}" --adapter "${run}/final" \
-      --name "b1_${v}" --out "${o}" > "${LOGS}/offline_${v}.log" 2>&1 || { say "offline ${v} FAILED"; return 1; }
+      --name "${SET}_${v}" --out "${o}" > "${LOGS}/offline_${PFX}${v}.log" 2>&1 || { say "offline ${v} FAILED"; return 1; }
   fi
   ls "${REF[@]}" >/dev/null 2>&1 || { say "no reference JSONs here: compare skipped"; return 0; }
-  "${D1_PY}" -m cove.arbiter.offline_eval compare --ref "b1_${v}" --out "${OUT}/offline/compare_b1_${v}.json" \
-    "${o}" "${REF[@]}" > "${LOGS}/compare_${v}.log" 2>&1
-  tail -n 6 "${LOGS}/compare_${v}.log"
+  "${D1_PY}" -m cove.arbiter.offline_eval compare --ref "${SET}_${v}" --out "${OUT}/offline/compare_${SET}_${v}.json" \
+    "${o}" "${REF[@]}" > "${LOGS}/compare_${PFX}${v}.log" 2>&1
+  tail -n 6 "${LOGS}/compare_${PFX}${v}.log"
 }
 
 latency() {
-  local v="$1" cfg="configs/d1/sweep_b1_$1.yaml" run="${OUT}/lora_$1"
+  local v="$1" cfg="configs/d1/sweep_${SET}_$1.yaml" run="${OUT}/lora_${PFX}$1"
   local hw; hw=$("${D1_PY}" -c "import yaml; print(yaml.safe_load(open('${cfg}'))['prompt']['image_hw'][0])")
   say "latency ${v} (image ${hw} px; other GPU processes: $(nvidia-smi --query-compute-apps=pid --format=csv,noheader | wc -l))"
   "${D1_PY}" -m cove.arbiter.bench_latency --kind d1 --config "${cfg}" --lora "${run}/final" --readout-modes packed \
     --n-frames 2 --stereo 0 --image-hw "${hw}" --K 16 --scenarios stream refresh --iters 200 --warmup 10 \
-    --cpu-threads 8 --gc-freeze --proprio --out "${OUT}/latency/b1_${v}.json" > "${LOGS}/latency_${v}.log" 2>&1
-  tail -n 3 "${LOGS}/latency_${v}.log"
+    --cpu-threads 8 --gc-freeze --proprio --out "${OUT}/latency/${SET}_${v}.json" > "${LOGS}/latency_${PFX}${v}.log" 2>&1
+  tail -n 3 "${LOGS}/latency_${PFX}${v}.log"
 }
 
 for v in "$@"; do
