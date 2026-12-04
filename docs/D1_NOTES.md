@@ -454,4 +454,58 @@ reads after un-permuting (post-affine scores), and the same for the 3 yes/no rea
 B+OC raises identity-vs-shuffled top-1 agreement on val above B's without lowering M = 1 top-1 or raising regret
 beyond the paired CI; falsified if agreement does not rise or accuracy drops.
 
-**B** (`lfm3_b12_r64ce.yaml`): smoke 0.43 s/example (with warm-up), peak 5.05 GB; alone 1.75 s/step. Results pending.
+**B** (`lfm3_b12_r64ce.yaml`, r64/alpha 128 + projector, CE; 5,614 steps, 15:31-18:25 UTC alone on the GPU except
+for about 15 min of shared evals; smoke 0.43 s/example with warm-up, peak 5.05 GB; 1.75 s/step alone). Final adapter
+md5 4a86d10e157e3ebb12a0bd8ef048f956, temperatures 06373c373372f9424f87152ac176af9b (choice 1.03, on_track 1.70,
+goal_reached 2.34, no_option 1.57); local copy `remote_backup/d1/lfm3/lora_b12_r64ce/final/`. Mid-run val top-1
+(uncalibrated, selection only): step 1000 .341, 2000 .383, 3000 .424, 4000 .399.
+
+All 1,232 rows, row-aligned paired vs plain b12 (`n1/paired_B_vs_b12.json`):
+
+| | plain b12 | B | B - b12 [95% CI] |
+|---|---|---|---|
+| top-1 | .388 | .423 | +.035 [-.004, +.079] |
+| regret | .0696 | .0848 | +.015 [-.007, +.042] |
+| goal_reached Brier | .0381 | .0641 | +.026 [+.006, +.043] |
+| choice Brier / ECE | | | +.005 [+.000, +.009] / +.011 [+.005, +.018] |
+| no_option / on_track Brier | | | +.008 [+.001, +.015] / +.016 [-.000, +.035] |
+
+(`offline_eval compare` on the 606 unique state_ids: B .404 / .0795, b12 .399 / .068, d3 r2b .434 / .059.) Reading:
+CE + r64 sharpens the top-1 ranking (n.s.) but calibrates worse; the refit does not repair it (goal_reached
+temperature 2.34), and regret is not better. B does not reach d3 r2b offline.
+
+**B+OC** (`lfm3_b12_r64ce_oc.yaml`: from B's final, order_consistency 1.0, lr 2e-5 cosine, no warmup; two-view
+smoke 2.455 s/step -> 733 steps, 18:29-19:00 UTC; final md5 bd473b4463f69d95ed884e1b762ef7eb, temperatures
+cb6a33caa5db8f8d2a7681358157d601; local copy `remote_backup/d1/lfm3/lora_b12_r64ce_oc/final/`). The logged
+consistency terms were small next to CE (oc_choice about .001-.002 vs CE about .2-.5 per question).
+
+Order diagnostic (identity vs `--present-shuffle 1`, M = 1, all 1,232 rows; agreement CIs by episode bootstrap,
+2,000 resamples):
+
+| model | top-1 agreement | mean / p90 \|dP\| | identity top-1 / regret | shuffled top-1 / regret | two-pass mean top-1 / regret |
+|---|---|---|---|---|---|
+| plain b12 | .725 | .0192 / .0455 | .388 / .0696 | .392 / .0685 | .391 / .0687 |
+| B | .745 | .0114 / .0282 | .423 / .0848 | .416 / .0874 | .412 / .0846 |
+| B+OC | .775 | .0104 / .0259 | .418 / .0872 | .415 / .0881 | .418 / .0871 |
+
+Agreement B+OC - B +.030 [+.006, +.054]; B - b12 +.020 [-.018, +.061]. Accuracy B+OC - B (paired, M = 1): top-1
+-.005 [-.018, +.009], regret +.0025 [-.003, +.008], goal_reached Brier .0651 vs .0641. **The pre-written claim holds,
+narrowly**: agreement rises (CI excludes 0) and accuracy does not drop beyond the CI. But the gain is small, and it
+does not turn into accuracy offline; closed-loop effect untested here (the val26 runs are on another box).
+
+**Latency of B** (box 64080639, GPU otherwise idle, 19:06-19:12 UTC; `bench_latency --kind d1`, packed, 2 mono 256 px
+frames, K = 16, proprio, 200 iterations; synthetic inputs, 1,179 tokens at M = 1, 1,812 at M = 2; gate p95 <= 80 ms):
+
+| setting | stream p50 / p95 ms | refresh p50 / p95 ms |
+|---|---|---|
+| B eager, M = 1 | 61.7 / 66.5 | 63.9 / 70.2 |
+| B compiled, M = 1 | 34.7 / 38.4 | 34.8 / 38.4 |
+| B eager, M = 2 | 65.1 / 70.5 | 64.9 / 68.6 |
+| B compiled, M = 2 | 49.9 / 54.3 | 51.0 / 57.0 |
+
+All pass the gate on this box. Eager time is dominated by per-call overhead (M = 2 adds about 1 ms at p50); compiled
+M = 2 costs about +15 ms. This box is about as fast as box 1 was; box 2 (the test box) was about 2x slower.
+
+**Credit and cleanup.** Only B and the 30-minute OC stage were trained. Everything else was inference: N1 on b12, the
+order passes, latency. All outputs, logs, checkpoints and both final adapters are in `remote_backup/d1/lfm3/`
+(md5-checked against the box). No test-split file was read or run.
