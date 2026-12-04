@@ -411,6 +411,47 @@ final and on B; M = 4 once on B as a descriptive row. Report top-1, regret, goal
 (compiled and eager; `bench_latency --choice-permutations M`). C/D/E, OAQ, GLiDE and the ledger are not run;
 their code stays in, default off. Local tests: 412 passed, 8 skipped (tests/test_arbiter_lfm3.py, 23 tests).
 
-### Results
+### Results (box 64080639, RTX 5090; all 1,232 val rows, 24 episodes; saved temperatures; episode-cluster bootstrap)
 
-(none yet; no run launched)
+Read from `/workspace/runs/lfm3/n1/*.json` (local copies `remote_backup/d1/lfm3/n1/`, md5-checked).
+
+**N1 on plain b12** (adapter 839eb7285129e311dcd86eff448e5205, val md5 d6a784be166a7ed73deeeb741be7c0ee; evaluated
+while B trained, so timings are shared-GPU):
+
+| run | top-1 | regret | goal_reached Brier | choice Brier | text+image tokens mean / max | collect s |
+|---|---|---|---|---|---|---|
+| M = 1 (= published b12) | .388 | .0696 | .0381 | .0314 | 1,352 / 1,939 | 112 |
+| M = 2, prob mean | .379 | .0720 | .0447 | .0322 | 2,165 / 3,281 | 160 |
+| M = 2, logit mean | .379 | .0729 | .0447 | .0321 | same pass | |
+
+M = 2 - M = 1 (prob mean): top-1 -.009 [-.030, +.009], regret +.0023 [-.0045, +.0105], goal_reached Brier +.0065
+[+.0016, +.0123], choice Brier +.0008 [.0000, +.0015]. Logit mean: regret +.0032 [-.0041, +.0118]. In the M = 2
+pass the identity and shuffled copies pick the same top option in 71.2% of rows (mean |dP| .023). The identity copy
+alone scores .384 / .0717 and agrees with the M = 1 pass on 92.9% of top-1 picks: the extra packed question
+perturbs the other reads under `set` attention, which is also why the yes/no Brier gets worse. **N1 in-pass:
+falsified on b12** (no gain; goal_reached calibration worse). M = 4 is not run on b12 (rule: only if M = 2 helped).
+
+**Order diagnostic, plain b12, separate passes at M = 1** (`--present-shuffle 1`, `scripts/remote/lfm3_order_check.py`,
+`order_b12.json`): top-1 agreement identity vs shuffled .725, mean |dP| .0192 (p90 .0455).
+
+| pass | top-1 | regret | goal_reached Brier |
+|---|---|---|---|
+| identity | .3880 | .0696 | .0381 |
+| shuffled | .3920 | .0685 | .0381 |
+| two-pass mean | .3912 | .0687 | .0380 |
+
+Paired vs identity: shuffled top-1 +.004 [-.018, +.027], regret -.0012 [-.0067, +.0038]; two-pass mean top-1 +.003
+[-.012, +.018], regret -.0010 [-.0042, +.0028]. Training already presents a fresh random subset and order every
+time a row is used (`choose_presentation`, `PromptConfig.shuffle`), and the stored val rows are in random order. So
+the order sensitivity is not a missing augmentation: it is noise in the read with respect to context, which averaging
+two orders does not turn into accuracy. That motivates the order-consistency stage (below).
+
+**Order-consistency regularisation** (`train.order_consistency: λ`, `train.init_adapter`;
+`lfm3_b12_r64ce_oc.yaml`). Each step takes every example in two random option orders (same subset, frames, proprio
+text, targets; `LabeledDataset.get_pair`), in one forward pass of 2B rows. Loss = 0.5 (CE view 1 + CE view 2) +
+λ (SKL_choice + SKL_yesno), with SKL = KL(p||q) + KL(q||p) = (p - q)(logit p - logit q) of the per-option Bernoulli
+reads after un-permuting (post-affine scores), and the same for the 3 yes/no reads. Claim (written before the run):
+B+OC raises identity-vs-shuffled top-1 agreement on val above B's without lowering M = 1 top-1 or raising regret
+beyond the paired CI; falsified if agreement does not rise or accuracy drops.
+
+**B** (`lfm3_b12_r64ce.yaml`): smoke 0.43 s/example (with warm-up), peak 5.05 GB; alone 1.75 s/step. Results pending.
