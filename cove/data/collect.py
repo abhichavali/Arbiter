@@ -110,7 +110,8 @@ class Collector:
         if not path.exists():
             write_json(path, {"backend": self.sim.name, "scene": self.scene.scene, "config": self.cfg.to_dict(),
                               "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                              "library_version_at_collect": self.lib.version})
+                              "library_version_at_collect": self.lib.version,
+                              "provenance": __import__("cove.eval.provenance", fromlist=["provenance"]).provenance()})
 
     def run(self, specs: Sequence[EpisodeSpec] | None = None, max_episodes: int | None = None) -> dict[str, Any]:
         self.write_manifest()

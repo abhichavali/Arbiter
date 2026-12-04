@@ -57,6 +57,9 @@ def _code_sha1() -> dict[str, str]:
 
 
 CODE_SHA1_AT_START = _code_sha1()  # code state this process loaded (box copy has no git)
+from .provenance import provenance as _provenance  # noqa: E402
+
+PROVENANCE_AT_START = _provenance()  # git HEAD (or synced REVISION) + md5 over skills/envs code and configs
 SCHEMA = "cove.eval.result/v1"
 EXPERIMENTS = ("fidelity", "disturbance_recovery", "contingency_ablation", "generalization", "calibration",
                "scaling", "seam_gap", "latency", "abstraction")
@@ -346,7 +349,8 @@ def write_result(env: Env, exp: str, body: dict[str, Any], seeds: Sequence[int] 
            "privileged_skills": bool(env.data_cfg.privileged_skills),
            "finding": not mock and not env.cfg.get("smoke"), "smoke": bool(env.cfg.get("smoke")),
            "stamp": MOCK_STAMP if mock else ("smoke run: not a finding" if env.cfg.get("smoke") else ""),
-           "git": git_info(), "code_sha1_at_start": CODE_SHA1_AT_START, "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
+           "git": git_info(), "code_sha1_at_start": CODE_SHA1_AT_START,
+           "provenance": PROVENANCE_AT_START, "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
            "isaac_slot0_idle": env.backend == "isaac",
            "planner_stage": ("tracked (PRIVILEGED mock-planner stage: diagnostic/secondary condition)"
                              if (env.cfg.get("loop") or {}).get("planner_stage") == "tracked" else
@@ -467,7 +471,11 @@ def offline_predict(arbiter, jsonl: Path, corruption: tuple[str, int] | None = N
     from cove.arbiter.dataset import example_from_json, load_frames
     from cove.envs.corruptions import corrupt
 
-    items = [example_from_json(l) for l in Path(jsonl).read_text().splitlines() if l.strip()]
+    from cove.data.proprio import proprio_text
+
+    lines = [l for l in Path(jsonl).read_text().splitlines() if l.strip()]
+    items = [example_from_json(l) for l in lines]
+    props = [json.loads(l).get("proprio") for l in lines]  # v4b (rendered only if the Arbiter's prompt uses it)
     xs, exs = [], []
     for i, (ex, cur) in enumerate(items):
         p = Path(ex.frames_path)
@@ -475,7 +483,9 @@ def offline_predict(arbiter, jsonl: Path, corruption: tuple[str, int] | None = N
         fr = load_frames(p)
         if corruption is not None:
             fr = [corrupt(f, corruption[0], int(corruption[1]), seed=i * 31 + k) for k, f in enumerate(fr)]
-        xs.append(ArbiterInput(ex.goal, ex.subgoal, fr, list(ex.options), cur))
+        pr = props[i]
+        xs.append(ArbiterInput(ex.goal, ex.subgoal, fr, list(ex.options), cur,
+                               proprio=proprio_text(pr["w"], pr["ee"], pr["lags"]) if pr else None))
         exs.append(ex)
     outs = []
     for s in range(0, len(xs), batch):

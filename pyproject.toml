@@ -1,7 +1,7 @@
 [project]
 name = "cove"
 version = "0.0.1"
-description = "COVE-Arbiter-4B: typed decision model between a VLM planner and RL micro-policies"
+description = "Arbiter: typed decision model between a VLM planner and RL micro-policies"
 requires-python = ">=3.10"
 dependencies = ["numpy", "scipy", "pydantic>=2", "pyyaml", "pillow"]
 

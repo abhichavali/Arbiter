@@ -1,4 +1,4 @@
-# COVE-Arbiter-4B
+# Arbiter
 
 A three-layer robot manipulation stack, built to test one claim: a small fine-tuned decision
 model sitting between a slow VLM planner and fast RL skills recovers from errors better than
@@ -7,7 +7,7 @@ the alternatives.
 | Layer | Rate | What it does |
 |---|---|---|
 | 1. VLM planner (Claude Sonnet 5.5) | 0.5–1 Hz | Proposes ~30 grounded progress and recovery options per window |
-| 2. COVE-Arbiter-4B (LoRA of `vllm-sr/d3-mini`) | 5–8 Hz | Picks continue / interrupt / escalate from egocentric frames |
+| 2. Arbiter (LoRA of `vllm-sr/d3-mini`) | 5–8 Hz | Picks continue / interrupt / escalate from egocentric frames |
 | 3. Micro-policies (PPO, scripted fallback) | ~50 Hz | Short, interruptible contact-state skills |
 
 Simulation is Isaac Lab (Franka Panda at a counter) on a remote RTX 5090; a numpy mock simulator

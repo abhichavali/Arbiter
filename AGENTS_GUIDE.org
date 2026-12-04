@@ -1,4 +1,4 @@
-#+TITLE: COVE-Arbiter-4B: Agents Guide (Build Spec and Agent Prompt)
+#+TITLE: Arbiter: Agents Guide (Build Spec and Agent Prompt)
 #+DATE: 2026-11-26
 #+STARTUP: overview
 
@@ -10,7 +10,7 @@
 ** Three layers
 *** Layer 1: VLM planner (0.5–1 Hz, Claude Sonnet 5.5 via API)
     Subgoals, checkpoints, ~30 grounded options per 1–2 s window; planner picks the progress/recovery mix
-*** Layer 2: COVE-Arbiter-4B (5–8 Hz)
+*** Layer 2: Arbiter (5–8 Hz)
     LoRA fine-tune of =vllm-sr/d3-mini=; egocentric frames only; continue / interrupt / escalate
 *** Layer 3: RL micro-policies (~50 Hz)
     Narrow, robust, interruptible chunks
@@ -21,6 +21,10 @@
    Numbers, models, skill granularity, code structure — log in =DECISIONS.md=
 ** Keep fixed
    - Layers 1–2 see only egocentric images
+     (amended by the user 2026-11-28: the robot's own proprioception as text, i.e. gripper width and
+     end-effector position with a short history, is allowed as input; object or scene state as input is
+     still forbidden; privileged state may be used as auxiliary training targets only; any result that
+     uses proprioception is labelled "images + proprioception". See DECISIONS.md #58)
    - Skill verification independent of the author
    - Held-out evaluation
    - Honest reporting
@@ -68,7 +72,7 @@
    Fast events (slips, tips) are Layer 2's job; no fit → early refresh + =retreat_and_hold=
 ** Point of interest: what mix emerges; missing-option rate
 
-* Layer 2: COVE-Arbiter-4B
+* Layer 2: Arbiter
 ** Model: d3-mini (4.54B, Apache-2.0, Qwen3.5-4B base, answer-code readout)
 ** Inputs: goal, subgoal, last N frames, option set
 ** Questions per forward pass

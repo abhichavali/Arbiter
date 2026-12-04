@@ -616,9 +616,22 @@ class ReadoutVLM(_module_base()):
             odds = lo[:, 1] - lo[:, 0]  # code B ("true") minus code A ("false")
             yesno = yesno.index_put((y_p, y_q), odds)
         mask = torch.arange(Kmax, device=dev)[None] < kk[:, None]
+        aux = None
+        aux_head = getattr(self, "aux_head", None)
+        if aux_head is not None:  # training-only extra readout rows on the same (choice-row) hidden state
+            with torch.autocast(device_type=dev.type, enabled=False):
+                za = aux_head(h[c_rows].float())
+            aux = torch.zeros(B, za.shape[1], device=dev).index_put((c_idx,), za)
         self._mark("readout", t0)
         return HeadOutput(choice_logits=choice, choice_mask=mask, yesno_logits=yesno,
-                          choice_affine=self.choice_affine if self.q_mode != "softmax" else None)
+                          choice_affine=self.choice_affine if self.q_mode != "softmax" else None, aux_logits=aux)
+
+    def add_aux_head(self, n: int) -> None:
+        """v4a: n extra privileged readout rows (training only). Deploy ignores them: prompt/latency unchanged."""
+        torch = _torch()
+        self.aux_head = torch.nn.Linear(int(self.readout.shape[1]), int(n)).to(self.readout.device, torch.float32)
+        torch.nn.init.zeros_(self.aux_head.weight)
+        torch.nn.init.zeros_(self.aux_head.bias)
 
     # ---- LoRA ----
     def add_lora(self, r: int = 16, alpha: int = 32, dropout: float = 0.05,
@@ -637,6 +650,9 @@ class ReadoutVLM(_module_base()):
 
         sd = {k: v.detach().cpu() for k, v in get_peft_model_state_dict(self.backbone).items()}
         sd["__choice_affine__"] = self.choice_affine.detach().cpu()
+        if getattr(self, "aux_head", None) is not None:
+            sd["__aux_head__.weight"] = self.aux_head.weight.detach().cpu()
+            sd["__aux_head__.bias"] = self.aux_head.bias.detach().cpu()
         return sd
 
     def save_lora(self, out_dir: str | Path) -> None:
@@ -660,6 +676,11 @@ class ReadoutVLM(_module_base()):
                           target_modules=meta["target_modules"])
         sd = load_file(str(d / "adapter.safetensors"))
         aff = sd.pop("__choice_affine__", None)
+        aux_w, aux_b = sd.pop("__aux_head__.weight", None), sd.pop("__aux_head__.bias", None)
+        if aux_w is not None and getattr(self, "aux_head", None) is not None:
+            with _torch().no_grad():
+                self.aux_head.weight.copy_(aux_w)
+                self.aux_head.bias.copy_(aux_b)
         set_peft_model_state_dict(self.backbone, sd)
         if aff is not None:
             with _torch().no_grad():

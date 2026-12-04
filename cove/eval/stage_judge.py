@@ -88,12 +88,16 @@ class StageJudge:
         self.stats = StageJudgeStats()
 
     def content(self, frames: Frames, goal: str, subgoals: Sequence[tuple[str, str]], prev_stage: int | None,
-                running_skill: str | None, earlier: Frames | None = None) -> list[dict[str, Any]]:
+                running_skill: str | None, earlier: Frames | None = None,
+                gripper_width: float | None = None) -> list[dict[str, Any]]:
         lines = [f"Goal: {goal}", "Subgoals in order (index: subgoal -- complete when):"]
         lines += [f"{i}: {t} -- {c}" for i, (t, c) in enumerate(subgoals)]
         lines.append(f"Previous judged stage: {prev_stage if prev_stage is not None else 'unknown'}"
                      + (" (done)" if prev_stage is not None and prev_stage >= len(subgoals) else ""))
         lines.append(f"Skill currently running: {running_skill or 'none'}")
+        if gripper_width is not None:  # VARIANT (offline only so far): the robot's own finger-width reading
+            lines.append(f"Gripper opening (robot's own finger sensor): {gripper_width * 100:.1f} cm "
+                         "(fully open is 8 cm; closed on nothing is 0 cm)")
         imgs = _imgs(frames, self.cfg.image_max_side, self.cfg.jpeg_quality, self.cfg.stereo == "both", self.upsample_to)
         desc = "Images: left eye, then right eye (now)."
         if self.crop is not None:
@@ -122,15 +126,16 @@ class StageJudge:
         return encode_image(c, self.crop_side, self.cfg.jpeg_quality)
 
     def judge(self, frames: Frames, goal: str, subgoals: Sequence[tuple[str, str]], prev_stage: int | None = None,
-              running_skill: str | None = None, tag: str = "", earlier: Frames | None = None
-              ) -> tuple[int | None, str, dict[str, Any]]:
+              running_skill: str | None = None, tag: str = "", earlier: Frames | None = None,
+              gripper_width: float | None = None) -> tuple[int | None, str, dict[str, Any]]:
         n = len(subgoals)
         enum = [str(i) for i in range(n)] + ["done"]
         schema = {"type": "object", "additionalProperties": False, "required": ["stage", "confidence"],
                   "properties": {"stage": {"type": "string", "enum": enum},
                                  "confidence": {"type": "string", "enum": ["low", "medium", "high"]}}}
         system = [{"type": "text", "text": STAGE_SYSTEM, "cache_control": {"type": "ephemeral"}}]
-        res = self.api.call(system, self.content(frames, goal, subgoals, prev_stage, running_skill, earlier), schema,
+        res = self.api.call(system, self.content(frames, goal, subgoals, prev_stage, running_skill, earlier, gripper_width),
+                            schema,
                             tag=tag or "stage")
         st = self.stats
         st.calls += 1
