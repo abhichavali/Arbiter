@@ -316,6 +316,61 @@ greedy 3; n=192) 155 vs 110, +0.234 [+0.156, +0.312]. Stage-judge API cost: Arbi
    failures vs .451 in successes; in the mug episodes the mug was lying for most of the episode. The stage judge's
    stage-1 recall in closed loop (greedy val60) is 29/114 = 25%, on every task.
 
+## d1-2B as the Arbiter (LiquidAI/d1-2B, 2026-12-03/04; DECISIONS #117, #118)
+
+Same test design as round two: seeds 2000400..2000599, crossed 4 tasks x 5 disturbance kinds, Sonnet stage judge,
+round-two Switcher untuned (lack-of-progress trigger off). One arm only, at the user's instruction. Pre-declared in
+`docs/PREDECLARED_D1.json` (branch `d1`, revision 2, before any test block). Comparators are the round-two runs,
+NOT rerun (other machine, driver, date; no same-machine replication of r2b).
+
+### Test headline (n=200)
+
+| Arm | Success |
+|---|---|
+| d1-2B LoRA b12 (rank 16, 22,450 rows, no DAgger rows; adapter md5 839eb728) | **116/200 = 0.580** (blocks 24, 23, 25, 22, 22 of 40) |
+| d3-mini r2b (round two; 31,509 rows incl. DAgger) | 159/200 = 0.795 |
+| greedy foresight (PRIVILEGED, round two) | 115/200 = 0.575 |
+| d1 - greedy, paired | +0.005 [-0.090, +0.100]; d1-only 45, greedy-only 44. C1 superiority FAIL, C2 non-inferiority (lower bound > -0.07) FAIL |
+| d1 - r2b, paired | **-0.215 [-0.285, -0.145]**; d1-only 8, r2b-only 51. Not non-inferior |
+
+Per task (d1 / r2b / greedy of 50): block_to_shelf 36/45/29, mug_on_plate 20/32/10, put_mug_in_bin 25/35/36,
+stack_blocks 35/47/40. Per disturbance kind (of 40): slip 26/33/26, push 25/33/22, tip 18/23/20,
+move_target 23/36/27, ee_bump 24/34/20. Judge cost $2.56 for the 200 episodes.
+
+### Validation (all tuning here; 1,232 val rows offline; 26 val episodes closed loop, keyless mock planner)
+
+| Model | train rows | top-1 | regret | goal_reached Brier | closed loop /26 |
+|---|---|---|---|---|---|
+| d3-mini zero-shot | 0 | .130 | .300 | - | - |
+| d1-2B zero-shot (multiple readout) | 0 | .167 | .296 | - | 0 |
+| d1 LoRA b1 | 7,479 | .346 | .101 | .073 | 11 |
+| d1 b1 + ctx (subgoal and done-when in the yes/no questions) | 7,479 | .367 | .107 | .062 | 8 |
+| d1 b1 + rec2 (recovery rows weighted 2x) | 7,479 | .347 | .100 | .069 | 10 |
+| d1 b1 + lr 2e-4 | 7,479 | .386 | .083 | .044 | 16 |
+| d1 b1 + LoRA r32 + vision projector | 7,479 | .370 | .084 | .037 | 17 |
+| d1 b1 + yes/no questions first | 7,479 | .347 | .103 | .078 | not run |
+| **d1 LoRA b12 (tested)** | 22,450 | .388 | .070 | .038 | **17** (19 with lack-of-progress trigger K=3, M=10) |
+| d1 b12 + ctx + rec2 | 22,450 | .410 | .071 | .039 | not run |
+| d1 b12 + ctx | 22,450 | .378 | .080 | .046 | not run |
+| d3-mini r2a | 7,479 | .381 | .065 | .028 | - |
+| d3-mini r2b | 31,509 | .448 | .061 | .037 | 23 |
+
+Counts for the closed loop and the b12 row were read from the result files by the boss; the other offline rows
+are from the workers' offline_eval JSONs (`remote_backup/d1/`). Validation 17/26 = 0.65 against test 0.58.
+
+Latency (K=16, single request): training box, b1 adapter, p50 41 ms eager / 32 ms compiled (gate 80 ms passes).
+Test box (slower), b12 adapter: p95 90.8 ms eager (FAILS the 80 ms gate), 61.0 ms compiled (passes). The test was
+served eager; the loop's action delay is fixed at 4 steps, so latency does not enter the success count.
+
+### Caveats (d1)
+
+- The tested adapter was fixed in advance, then confirmed after a validation sweep: no longer selection-free.
+- d1's training set has no DAgger rows (their frames were lost), 22,450 rows against r2b's 31,509: the gap to
+  r2b mixes model and data. The like-for-like offline pair is b1 against r2a (regret .101 vs .065).
+- Test seeds were used once before (round two). Comparators come from another machine and were not rerun.
+- lr 2e-4 and r32+projector helped on the small set both offline and closed loop but were not trained on b12.
+- GLiDE-2B: see DECISIONS #118.
+
 ## Round one
 
 ### Kill test (pre-declared n=200, PREDECLARED_TEST200.json; DECISIONS #62, #82)
