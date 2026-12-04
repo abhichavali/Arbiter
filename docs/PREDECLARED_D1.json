@@ -1,5 +1,5 @@
 {
- "status": "FINAL (boss, 2026-12-04T04:00Z; approved before any test block or plumbing run; d1_lora_b12 adapter/temperature/code md5s are added by timestamped addendum when the b12 run ends, before its first block; nothing else changes after this point)",
+ "status": "FINAL (boss, 2026-12-04T03:10Z; approved before any test block or plumbing run; d1_lora_b12 adapter/temperature/code md5s are added by timestamped addendum when the b12 run ends, before its first block; nothing else changes after this point)",
  "written_at": "draft 2026-12-03 (test worker); FINAL 2026-12-04 (boss)",
  "plan": "docs/D1_TEST_PLAN.md (branch d1)",
  "question": "Does LiquidAI d1-2B as the Arbiter (rank-16 LoRA on round-two labels; and zero-shot) match or beat the round-two results on the round-two test design?",
