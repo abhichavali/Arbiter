@@ -242,7 +242,9 @@ def train(cfg: dict, budget: dict, args, model=None) -> dict:
     torch.manual_seed(seed)
     pcfg = prompt_config(cfg)
     aux_names = cfg.get("aux", {}).get("targets", [])
-    train_ds = LabeledDataset(args.train, pcfg, aux_names=aux_names)
+    rrw = float(t_cfg.get("recovery_row_weight", 1.0))  # 1 = the v4b recipe (validation sweep knob)
+    train_ds = (LabeledDataset(args.train, pcfg, aux_names=aux_names, recovery_row_weight=rrw) if rrw != 1.0
+                else LabeledDataset(args.train, pcfg, aux_names=aux_names))
     val_ds = LabeledDataset(args.val, pcfg, aux_names=aux_names) if args.val else None
     bs, accum = int(t_cfg.get("batch_size", 2)), int(t_cfg.get("grad_accum", 4))
     epochs = float(t_cfg.get("epochs", 1))

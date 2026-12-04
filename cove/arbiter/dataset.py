@@ -68,9 +68,10 @@ class LabeledDataset:
     """In-memory index over a JSONL file; frames loaded lazily (and cached as resized images)."""
 
     def __init__(self, jsonl: str | Path, prompt_cfg: PromptConfig = PromptConfig(), split: str | None = None,
-                 cache_images: bool = True, aux_names: Sequence[str] = ()):
+                 cache_images: bool = True, aux_names: Sequence[str] = (), recovery_row_weight: float = 1.0):
         self.path = Path(jsonl)
         self.aux_names = tuple(aux_names)
+        self.recovery_row_weight = float(recovery_row_weight)  # choice-loss weight of rows whose best shown option is a recovery
         self.aux: list[tuple[np.ndarray, np.ndarray]] = []  # per item (targets, valid); empty if no aux_names
         self.proprio: list[dict | None] = []  # v4b raw robot readings per item (rendered with noise in get())
         self.cfg = prompt_cfg
@@ -118,6 +119,9 @@ class LabeledDataset:
         tgt = targets_for(prompt, ex.q_hat, ex.on_track, ex.goal_reached, ex.no_option, full_options=ex.options)
         if self.aux_names:
             tgt.aux, tgt.aux_valid = self.aux[i]
+        if self.recovery_row_weight != 1.0 and len(tgt.q):
+            if prompt.options[int(np.argmax(tgt.q))].kind == "recovery":
+                tgt.row_weight = self.recovery_row_weight
         return prompt, tgt
 
     def batches(self, batch_size: int, rng: np.random.Generator | None, shuffle: bool = True,

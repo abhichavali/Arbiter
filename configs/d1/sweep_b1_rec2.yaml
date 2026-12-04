@@ -1,0 +1,90 @@
+# VALIDATION-ONLY SWEEP variant of arbiter_d1_b1.yaml (batch-1 data, same recipe), ONE change: choice-loss rows whose
+# best shown option is a recovery skill (back_off, regrasp, upright, retreat) weighted 2x. Results: docs/D1_NOTES.md.
+# Arbiter on LiquidAI d1-2B, round-two tabletop, data (a) = BATCH 1 ONLY (r2a's training rows, like for like):
+#   train /workspace/data/r2/labels/v13_k1_proprio/train.jsonl (7,479 rows, frames in data/r2/frames)
+#   val   /workspace/data/r2/labels/v13_k1_proprio/val.jsonl   (1,232 rows; the rows of r2a/r2b's val .381/.448)
+# Recipe = configs/arbiter_v4b.yaml (r2a/r2b) with ONE change, the base model: rank-16 LoRA, lr 1e-4 cosine with 20
+# warmup steps, batch 2 x accum 4, 2 epochs, random option subsets (4-16) and orders, Brier on soft labels
+# (weights 1 / .5 / 1 / .5), sigmoid q with learnable affine, per-question temperature refit at the end, best-val
+# adapter kept in best/ (final/ is what r2a/r2b deployed). Prompt content = v4b (mono, 2 instants, 256 px, proprio,
+# done-when, option cards) in d1's own layout (docs/D1_NOTES.md). NOT under configs/round2/: that glob is part of the
+# round-two code_md5_v2 pin.
+model:
+  kind: d1
+  repo: LiquidAI/d1-2B
+  revision: 8d1a2371d74692795ed438fef5c425f2978c80f0
+  device: cuda:0
+  readout: multiple          # native choice(multiple: true): one P(yes) per option (= sigmoid q mode)
+  readout_mode: packed       # one sequence per state (train_lora reads est_sec_per_example_packed)
+  q_mode: sigmoid
+  calibration: raw           # fine-tune: raw logits + our temperatures.json
+  readout_dtype: float32     # LM head rows of yes/no applied in fp32 (shipped runtime: model dtype; parity reports both)
+  option_list: names         # the state lists the options by name (no_option reads the state); cards in the choice
+  set_size: null             # the checkpoint's d1_set_size (16); 4 questions -> one packed sequence
+  flash: auto                # off = masked SDPA instead of flash varlen (escape hatch, same math)
+  compile: false
+  fuse_projections: false    # LoRA needs the separate linears (zero-shot configs fuse, as served)
+  cache_dir: null
+  cpu_threads: 8
+prompt:
+  n_frames: 2
+  stereo: false
+  image_hw:
+  - 256
+  - 256
+  max_options: 16
+  subset_min: 4
+  subset_max: 16
+  include_done_when: true
+  include_option_list_in_noul: true
+  packed_style: terse        # unused by d1 (d3 packed prompt only)
+  proprio: true
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  # every linear of the LFM3 text backbone (attention q/k/v/o, short-conv in_proj/out_proj, MLP w1/w2/w3);
+  # not the per-head gate_proj (2048->16), the vision tower or the projector. See docs/D1_NOTES.md.
+  target_modules: .*language_model.*\.(q_proj|k_proj|v_proj|o_proj|in_proj|out_proj|w1|w2|w3)$
+train:
+  lr: 0.0001
+  affine_lr: 0.01
+  weight_decay: 0.0
+  batch_size: 2
+  grad_accum: 4
+  epochs: 2
+  max_steps: null
+  warmup_steps: 20
+  grad_clip: 1.0
+  bf16: true
+  gradient_checkpointing: true
+  recovery_row_weight: 2.0   # choice loss: rows whose best shown option is a recovery skill count 2x
+  seed: 0
+  log_every: 10
+  eval_every: 200
+  keep_checkpoints: 2
+  smoke_steps: 5
+  est_sec_per_example: 0.32   # unmeasured for d1: the smoke run (train_lora --smoke) replaces it
+  est_sec_per_example_packed: 0.32
+loss_weights:
+  choice: 1.0
+  on_track: 0.5
+  goal_reached: 1.0
+  no_option: 0.5
+calibration:
+  objective: nll
+switching:
+  margin: 0.15
+  patience: 3
+  min_dwell: 2
+  on_track_threshold: 0.25
+  off_track_patience: 2
+  goal_threshold: 0.8
+  goal_patience: 2
+  no_option_threshold: 0.7
+  no_option_patience: 2
+  min_alt_q: 0.2
+  escalate_on_argmax: false
+gates:
+  latency_p95_ms: 80
+  ece_max: 0.1

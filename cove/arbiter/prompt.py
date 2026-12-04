@@ -332,6 +332,7 @@ class PromptTargets:
     yesno_valid: np.ndarray  # (3,) bool
     aux: "np.ndarray | None" = None  # (A,) privileged auxiliary targets (training only, v4a)
     aux_valid: "np.ndarray | None" = None  # (A,) bool
+    row_weight: float = 1.0  # choice-loss weight of this row (1 = the v4b recipe; train_lora recovery_row_weight)
 
 
 def targets_for(prompt: ArbiterPrompt, q_hat: np.ndarray, on_track: float, goal_reached: float,

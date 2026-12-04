@@ -55,6 +55,7 @@ class TargetBatch:
     yesno_valid: "torch.Tensor | None" = None  # (B, 3) bool; e.g. on_track undefined if nothing runs
     aux: "torch.Tensor | None" = None  # (B, A) privileged auxiliary targets in {0, 1} (training only)
     aux_valid: "torch.Tensor | None" = None  # (B, A) bool
+    row_weight: "torch.Tensor | None" = None  # (B,) choice-loss row weights; None = all 1 (the v4b recipe)
 
 
 def choice_scores(head: HeadOutput, q_mode: QMode):

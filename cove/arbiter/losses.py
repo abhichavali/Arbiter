@@ -40,7 +40,10 @@ def brier_terms(head: HeadOutput, tgt: TargetBatch, q_mode: QMode, temps: dict[s
     se = (q - tgt.q.to(q.device).float()) ** 2 * m
     per_prompt = se.sum(-1) / m.sum(-1).clamp(min=1)
     has = (m.sum(-1) > 0).float()
-    out = {"choice": (per_prompt * has).sum() / has.sum().clamp(min=1) if has.sum() > 0 else None}
+    if tgt.row_weight is not None:  # optional row weights (validation sweep); None keeps the recipe's plain mean
+        has = has * tgt.row_weight.to(q.device).float()
+    out = {"choice": (per_prompt * has).sum() / has.sum().clamp(min=1e-9 if tgt.row_weight is not None else 1)
+           if has.sum() > 0 else None}
     yv = (tgt.yesno_valid if tgt.yesno_valid is not None else torch.ones_like(tgt.yesno, dtype=torch.bool))
     yv = yv.to(yn.device).float()
     yse = (yn - tgt.yesno.to(yn.device).float()) ** 2 * yv
@@ -88,5 +91,8 @@ def collate_targets(targets, Kmax: int | None = None) -> TargetBatch:
     if targets and all(t.aux is not None for t in targets):
         aux = torch.from_numpy(np.stack([t.aux for t in targets]).astype(np.float32))
         aux_v = torch.from_numpy(np.stack([t.aux_valid for t in targets]))
+    rw = None
+    if any(getattr(t, "row_weight", 1.0) != 1.0 for t in targets):
+        rw = torch.tensor([float(getattr(t, "row_weight", 1.0)) for t in targets])
     return TargetBatch(q=torch.from_numpy(q), mask=torch.from_numpy(mask), yesno=torch.from_numpy(yn),
-                       yesno_valid=torch.from_numpy(yv), aux=aux, aux_valid=aux_v)
+                       yesno_valid=torch.from_numpy(yv), aux=aux, aux_valid=aux_v, row_weight=rw)

@@ -434,3 +434,23 @@ def test_tiny_yesno_first_matches_system_one(synth):
         assert np.allclose(1 / (1 + np.exp(-h.choice_logits[i, :p.K].numpy())), raw[3], atol=1e-5)
         assert np.allclose(m.shipped.yesno_probs(h.yesno_logits[i].numpy()),
                            [ans[k]["noul"] for k in ("on_track", "goal_reached", "no_option")], atol=1e-5)
+
+
+def test_recovery_row_weight_default_is_recipe(synth):
+    torch = pytest.importorskip("torch")
+    from cove.arbiter.heads import HeadOutput
+    from cove.arbiter.losses import brier_terms, collate_targets
+
+    plain = LabeledDataset(synth / "train.jsonl", PromptConfig(n_frames=0))
+    w2 = LabeledDataset(synth / "train.jsonl", PromptConfig(n_frames=0), recovery_row_weight=2.0)
+    tp = collate_targets([plain.get(i)[1] for i in range(6)])
+    tw = collate_targets([w2.get(i)[1] for i in range(6)])
+    assert tp.row_weight is None
+    kinds = [w2.get(i)[0].options[int(np.argmax(w2.get(i)[1].q))].kind for i in range(6)]
+    if tw.row_weight is not None:
+        assert [float(x) for x in tw.row_weight] == [2.0 if k == "recovery" else 1.0 for k in kinds]
+    z = torch.randn(tp.q.shape)
+    h = HeadOutput(choice_logits=z, choice_mask=tp.mask, yesno_logits=torch.zeros(6, 3))
+    base = brier_terms(h, tp, "sigmoid")["choice"]
+    ones = type(tp)(**{**tp.__dict__, "row_weight": torch.ones(6)})
+    assert torch.allclose(brier_terms(h, ones, "sigmoid")["choice"], base)
