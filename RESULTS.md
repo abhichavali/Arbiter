@@ -362,6 +362,24 @@ Latency (K=16, single request): training box, b1 adapter, p50 41 ms eager / 32 m
 Test box (slower), b12 adapter: p95 90.8 ms eager (FAILS the 80 ms gate), 61.0 ms compiled (passes). The test was
 served eager; the loop's action delay is fixed at 4 steps, so latency does not enter the success count.
 
+### Late 4 Dec additions (DECISIONS #120)
+
+Closed-loop validation on 52 episodes (seeds 1000000..1000051, mock planner, one box, trigger off unless stated):
+
+| Model | val52 |
+|---|---|
+| d3-mini r2b | 44/52 |
+| d1-2B b12 (tested adapter) | 30, 35, 34 |
+| d1-2B b12 + lack-of-progress trigger K3 M10 | 38, 35, 34 |
+| d1-2B b12, cross-entropy + r64 (B) | 29; with trigger 31 |
+| d1-2B B + order-consistency stage | 32; with trigger 34 |
+| GLiDE-2B variant A, b1 data, 998 steps | 25/52 |
+
+Identical runs agree on 43-47 of 52 episodes. Trigger effect on b12: +5.1 points [-7.7, +18.6]. EXTRAPOLATED (not measured) 200-episode
+figure for b12 + trigger: about 126/200, 95% roughly 97-156; the pre-declared test of this arm was stopped at the user's request before
+any outcome was written. Offline: B top-1 .423 / regret .085 / goal_reached Brier .064; B + order consistency .418 / .087 / .065;
+identity-vs-shuffled top-1 agreement b12 .725, B .745, B + order consistency .775 (+.030 [+.006, +.054] over B).
+
 ### Caveats (d1)
 
 - The tested adapter was fixed in advance, then confirmed after a validation sweep: no longer selection-free.
