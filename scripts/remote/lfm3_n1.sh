@@ -32,6 +32,6 @@ for M in "$@"; do
   outs+=("${o}")
 done
 # row-aligned paired compare on all 1,232 rows (offline_eval compare would intersect the 606 unique state_ids)
-"${D1_PY}" scripts/remote/glide_paired_rows.py "${outs[0]}" "${OUT}/paired_${NAME}.json" "${outs[@]:1}" \
+"${D1_PY}" scripts/remote/lfm3_n1_paired.py "${OUT}/paired_${NAME}.json" "${outs[@]}" \
   > "${LOGS}/n1_paired_${NAME}.log" 2>&1 && tail -n 8 "${LOGS}/n1_paired_${NAME}.log"
 say "N1_DONE ${NAME} $*"
