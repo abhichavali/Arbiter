@@ -401,3 +401,36 @@ def test_tiny_fused_zero_shot_matches_and_refuses_lora(synth):
     assert torch.allclose(a.choice_logits, b.choice_logits, atol=1e-5)
     with pytest.raises(RuntimeError):
         f.add_lora(target_modules=TINY_TARGETS)
+
+
+def test_sweep_prompt_variants(synth):
+    p = next(p for p in _prompts(synth, 8) if p.current_option_id is not None)
+    base = d1_questions(p)
+    assert d1_questions(p, yesno_context="none", question_order="choice_first") == base
+    q = d1_questions(p, yesno_context="done_when", question_order="yesno_first")
+    assert list(q) == ["on_track", "goal_reached", "no_option", "choice"]
+    cur = next(o for o in p.options if o.id == p.current_option_id)
+    for k in ("on_track", "goal_reached"):
+        assert f"done when: {cur.done_when}" in q[k]["instructions"] and p.subgoal in q[k]["instructions"]
+        assert q[k]["instructions"].endswith(base[k]["instructions"])
+    assert q["no_option"] == base["no_option"] and q["choice"] == base["choice"]
+    with pytest.raises(ValueError):
+        d1_questions(p, question_order="random")
+
+
+@needs_src
+def test_tiny_yesno_first_matches_system_one(synth):
+    import torch
+
+    m = _tiny()
+    m.encoder.question_order, m.encoder.yesno_context = "yesno_first", "done_when"
+    prompts = _prompts(synth, 3)
+    with torch.no_grad():
+        h = m(m.encode(prompts))
+    for i, p in enumerate(prompts):
+        state, qs, media = d1_request(p, yesno_context="done_when", question_order="yesno_first")
+        ans = m.engine.system_one(state, qs, media)["answers"]
+        raw = m.engine.probabilities(state, list(qs.values()), media)
+        assert np.allclose(1 / (1 + np.exp(-h.choice_logits[i, :p.K].numpy())), raw[3], atol=1e-5)
+        assert np.allclose(m.shipped.yesno_probs(h.yesno_logits[i].numpy()),
+                           [ans[k]["noul"] for k in ("on_track", "goal_reached", "no_option")], atol=1e-5)

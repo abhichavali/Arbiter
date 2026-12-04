@@ -65,6 +65,7 @@ D1_CHOICE_SINGLE_INSTRUCTIONS = (
     "progress toward the subgoal? Pick the option most likely to succeed from the current state."
 )
 READOUTS = ("multiple", "softmax")
+VARIANT_DEFAULTS = {"yesno_context": "none", "question_order": "choice_first"}  # adapters saved before the sweep
 CALIBRATIONS = ("raw", "shipped")
 
 
@@ -118,8 +119,25 @@ def d1_state(p: ArbiterPrompt, names: Sequence[str], option_list: str = "names")
     return state
 
 
-def d1_questions(p: ArbiterPrompt, readout: str = "multiple", include_done_when: bool = True) -> dict[str, dict]:
-    """Our four questions in d1's API JSON (the same dicts ``model.system_one`` takes), in packing order."""
+YESNO_CONTEXTS = ("none", "done_when")
+QUESTION_ORDERS = ("choice_first", "yesno_first")
+
+
+def _yesno_context(p: ArbiterPrompt, names: Sequence[str]) -> str:
+    """variant ``done_when``: the subgoal and the running option's done-when, repeated inside the on_track and
+    goal_reached questions (they are also in the state)."""
+    cur = next((o for o in p.options if o.id == p.current_option_id), None)
+    run = (f"The running option is {names[p.option_ids.index(cur.id)]}, done when: {cur.done_when}. "
+           if cur is not None and cur.done_when else "No option is running. ")
+    return f"Subgoal: {p.subgoal} {run}"
+
+
+def d1_questions(p: ArbiterPrompt, readout: str = "multiple", include_done_when: bool = True,
+                 yesno_context: str = "none", question_order: str = "choice_first") -> dict[str, dict]:
+    """Our four questions in d1's API JSON (the same dicts ``model.system_one`` takes), in packing order.
+    Defaults = the baseline layout; ``yesno_context`` / ``question_order`` are validation-sweep variants."""
+    if yesno_context not in YESNO_CONTEXTS or question_order not in QUESTION_ORDERS:
+        raise ValueError(f"yesno_context in {YESNO_CONTEXTS}, question_order in {QUESTION_ORDERS}")
     names = option_names(p.options)
     texts = [option_text(o, include_done_when) for o in p.options]
     if readout == "multiple":
@@ -132,13 +150,18 @@ def d1_questions(p: ArbiterPrompt, readout: str = "multiple", include_done_when:
     qs = {"choice": choice}
     for key in YESNO:
         instr, false_text, true_text = YESNO_QUESTIONS[key]
+        if yesno_context == "done_when" and key in ("on_track", "goal_reached"):
+            instr = _yesno_context(p, names) + instr
         qs[key] = {"type": "noul", "instructions": instr,
                    "criteria": {"true": _strip_yes_no(true_text), "false": _strip_yes_no(false_text)}}
+    if question_order == "yesno_first":
+        qs = {k: qs[k] for k in (*YESNO, "choice")}
     return qs
 
 
 def d1_request(p: ArbiterPrompt, readout: str = "multiple", option_list: str = "names",
-               include_done_when: bool = True) -> tuple[str, dict[str, dict], list[Any]]:
+               include_done_when: bool = True, yesno_context: str = "none",
+               question_order: str = "choice_first") -> tuple[str, dict[str, dict], list[Any]]:
     """(state, questions, media) for one prompt; media are PIL images tagged with a content key (pixel cache)."""
     names = option_names(p.options)
     media = []
@@ -149,7 +172,8 @@ def d1_request(p: ArbiterPrompt, readout: str = "multiple", option_list: str = "
             pil = Image.fromarray(np.ascontiguousarray(im.astype(np.uint8)))
             pil.info["cove_key"] = image_key(im)
             media.append(pil)
-    return d1_state(p, names, option_list), d1_questions(p, readout, include_done_when), media
+    return (d1_state(p, names, option_list),
+            d1_questions(p, readout, include_done_when, yesno_context, question_order), media)
 
 
 # ==========================================================================
@@ -282,11 +306,12 @@ class D1Encoder:
     readout_mode = "packed"  # one sequence per state (bench_latency labels rows with it)
 
     def __init__(self, rt: D1Runtime, engine, readout: str = "multiple", option_list: str = "names",
-                 include_done_when: bool = True):
+                 include_done_when: bool = True, yesno_context: str = "none", question_order: str = "choice_first"):
         if readout not in READOUTS:
             raise ValueError(f"readout must be one of {READOUTS}")
         self.rt, self.engine, self.readout, self.option_list = rt, engine, readout, option_list
         self.include_done_when = include_done_when
+        self.yesno_context, self.question_order = yesno_context, question_order
         self.use_cache = False
         self.pixel_cache = LRU(64)
         tok = engine.tokenizer
@@ -294,7 +319,8 @@ class D1Encoder:
         self.yes_ids, self.no_ids = list(yes), list(no)
 
     def request(self, p: ArbiterPrompt):
-        state, qs, media = d1_request(p, self.readout, self.option_list, self.include_done_when)
+        state, qs, media = d1_request(p, self.readout, self.option_list, self.include_done_when, self.yesno_context,
+                                      self.question_order)
         return state, qs, media
 
     def questions(self, qs: dict[str, dict]) -> list:
@@ -364,7 +390,8 @@ class D1Adapter(_module_base()):
     def __init__(self, backbone, tokenizer, rt: D1Runtime | None = None, calibration=None, q_mode: QMode = "sigmoid",
                  readout: str = "multiple", calibration_mode: str = "raw", readout_dtype: str = "float32",
                  option_list: str = "names", include_done_when: bool = True, set_size: int | None = None,
-                 flash: str = "auto", revision: str | None = None, fuse_projections: bool = False):
+                 flash: str = "auto", revision: str | None = None, fuse_projections: bool = False,
+                 yesno_context: str = "none", question_order: str = "choice_first"):
         super().__init__()
         torch = _torch()
         if calibration_mode not in CALIBRATIONS:
@@ -386,7 +413,8 @@ class D1Adapter(_module_base()):
         self.fused = bool(fuse_projections)
         if self.fused:
             backbone.fuse_projections()
-        self.encoder = D1Encoder(self.rt, self.engine, readout, option_list, include_done_when)
+        self.encoder = D1Encoder(self.rt, self.engine, readout, option_list, include_done_when, yesno_context,
+                                 question_order)
         self.q_mode: QMode = q_mode
         self.calibration_mode = calibration_mode
         self.readout_dtype = readout_dtype
@@ -396,6 +424,9 @@ class D1Adapter(_module_base()):
         self.meta: dict[str, Any] = {"readout": readout, "option_list": option_list, "readout_dtype": readout_dtype,
                                      "include_done_when": include_done_when, "set_size": self.engine.set_size,
                                      "attention": self.engine.attention, "fused_projections": self.fused}
+        for k, v in (("yesno_context", yesno_context), ("question_order", question_order)):
+            if v != VARIANT_DEFAULTS[k]:
+                self.meta[k] = v
 
     # ---- head interface ----
     def encode(self, prompts: Sequence[ArbiterPrompt]) -> D1Batch:
@@ -557,8 +588,8 @@ class D1Adapter(_module_base()):
             raise ValueError(f"{d}: not a d1 adapter (kind={meta.get('kind')!r})")
         if self.calibration_mode != "raw":
             raise ValueError("a fine-tuned d1 reads raw logits (its own temperatures.json): calibration_mode='raw'")
-        for k in ("readout", "option_list", "include_done_when"):
-            if k in meta and meta[k] != self.meta.get(k):
+        for k in ("readout", "option_list", "include_done_when", "yesno_context", "question_order"):
+            if meta.get(k, VARIANT_DEFAULTS.get(k)) != self.meta.get(k, VARIANT_DEFAULTS.get(k)):
                 raise ValueError(f"{d}: trained with {k}={meta[k]!r}, this model uses {self.meta.get(k)!r}")
         if not hasattr(self, "_lora_cfg"):
             self.add_lora(r=meta["r"], alpha=meta["alpha"], dropout=meta["dropout"],
@@ -600,7 +631,8 @@ class D1Adapter(_module_base()):
                         device: str = "cuda:0", q_mode: QMode | None = None, readout: str = "multiple",
                         calibration_mode: str = "raw", cache_dir: str | None = None, readout_dtype: str = "float32",
                         option_list: str = "names", include_done_when: bool = True, set_size: int | None = None,
-                        flash: str = "auto", compile: bool = False, fuse_projections: bool = False) -> "D1Adapter":
+                        flash: str = "auto", compile: bool = False, fuse_projections: bool = False,
+                        yesno_context: str = "none", question_order: str = "choice_first") -> "D1Adapter":
         """REMOTE ONLY (RTX 5090): downloads the checkpoint (code + weights) at ``revision``."""
         torch = _torch()
         from transformers import AutoModel, AutoTokenizer
@@ -617,7 +649,8 @@ class D1Adapter(_module_base()):
         m = cls(backbone, tok, rt, calibration=cal, q_mode=q_mode, readout=readout,
                 calibration_mode=calibration_mode, readout_dtype=readout_dtype, option_list=option_list,
                 include_done_when=include_done_when, set_size=set_size, flash=flash, revision=revision,
-                fuse_projections=fuse_projections and lora_dir is None)
+                fuse_projections=fuse_projections and lora_dir is None, yesno_context=yesno_context,
+                question_order=question_order)
         m.repo, m.revision = repo, revision
         if lora_dir is not None:
             m.load_lora(lora_dir)
@@ -641,7 +674,8 @@ def d1_from_config(cfg: dict, lora_dir: str | None = None, **over) -> D1Adapter:
         readout_dtype=m.get("readout_dtype", "float32"), option_list=m.get("option_list", "names"),
         include_done_when=bool(cfg.get("prompt", {}).get("include_done_when", True)), set_size=m.get("set_size"),
         flash=m.get("flash", "auto"), compile=bool(m.get("compile", False)),
-        fuse_projections=bool(m.get("fuse_projections", False)) and lora_dir is None)
+        fuse_projections=bool(m.get("fuse_projections", False)) and lora_dir is None,
+        yesno_context=m.get("yesno_context", "none"), question_order=m.get("question_order", "choice_first"))
 
 
 # ==========================================================================
