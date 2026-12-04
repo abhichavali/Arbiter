@@ -371,6 +371,27 @@ served eager; the loop's action delay is fixed at 4 steps, so latency does not e
 - lr 2e-4 and r32+projector helped on the small set both offline and closed loop but were not trained on b12.
 - GLiDE-2B: see DECISIONS #118.
 
+## GLiDE-2B as the Arbiter (fastino/GLiDE-2B, 2026-12-04; DECISIONS #119)
+
+Offline validation only (1,232 val rows, 24 episodes); no closed loop, no test episodes. The released checkpoint
+has NO vision encoder. Variant A = GLiDE-2B + grafted Qwen3.5-2B vision tower (NOT a vendor configuration; its
+zero-shot is not a real vendor zero-shot). Variant B = as released, text only. Four forward passes per decision.
+
+| Model | top-1 [95% CI] | regret |
+|---|---|---|
+| GLiDE zero-shot A (grafted vision) | .150 [.105, .211] | .277 |
+| GLiDE zero-shot B (text only) | .140 [.105, .183] | .292 |
+| d1-2B zero-shot / d3-mini zero-shot | .167 / .130 | .296 / .300 |
+| **GLiDE A LoRA, b1 data, 998 steps (about 1.07 epochs; d1 and d3 used 2 epochs)** | .370 [.277, .459] | .092 [.072, .111] |
+| d1 LoRA b1 / d3-mini r2a (same rows, 2 epochs) | .346 / .382 | .101 / .065 |
+
+Paired on the same rows (worker's row-aligned bootstrap): GLiDE LoRA vs d1 b1 top-1 +.024 [-.011, +.055] (tie);
+vs d3 r2a regret +.027 [+.008, +.048] (worse). Latency K=16, one other process on the GPU: p95 297-299 ms
+zero-shot, 291-292 ms with the LoRA merged: FAILS the 80 ms gate by about 3.6x. The grafted tower's patch
+embedding ran a slow Conv3d fallback (7 s/state) until replaced by the equivalent Linear (moves P by up to .022
+against the vendor conv, same top-1). Adapter md5 d8e6831d, `remote_backup/glide/`. Licence: Fastino Community
+License (research and evaluation allowed). Details: `docs/GLIDE_NOTES.md` on branch `d1`.
+
 ## Round one
 
 ### Kill test (pre-declared n=200, PREDECLARED_TEST200.json; DECISIONS #62, #82)
