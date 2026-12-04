@@ -262,6 +262,28 @@ def run(args) -> dict:
         raise SystemExit("[offline_eval] refusing: rows outside the val split in " + str(args.val))
     if args.limit:
         ds.items = ds.items[: args.limit]
+    present_perm = None
+    if getattr(args, "present_shuffle", None):  # N1 two-pass variant: every row's options in a fixed shuffled order
+        from .model_d1 import choice_permutation
+
+        orig_get = ds.get
+        Kx = max(len(ex.options) for ex, _ in ds.items)
+        present_perm = np.full((len(ds.items), Kx), -1, np.int64)
+        for i, (ex, _) in enumerate(ds.items):
+            if len(ex.options) > pcfg.max_options:
+                raise SystemExit("--present-shuffle needs every row to show all its options (K <= max_options)")
+            present_perm[i, :len(ex.options)] = choice_permutation(len(ex.options), args.present_shuffle)
+
+        def shuffled_get(i, rng=None):
+            ex, cur = ds.items[i]
+            pi = [int(j) for j in present_perm[i] if j >= 0]
+            ds.items[i] = (replace(ex, options=[ex.options[j] for j in pi], q_hat=np.asarray(ex.q_hat)[pi]), cur)
+            try:
+                return orig_get(i, rng)
+            finally:
+                ds.items[i] = (ex, cur)
+
+        ds.get = shuffled_get
     if args.images != "normal":  # diagnostic only: does the model use the frames? (text, options, labels unchanged)
         real = ds.images
 
@@ -305,6 +327,9 @@ def run(args) -> dict:
                                    "max": int(np.max(n_tok)), "n": len(n_tok)}
     arrays = {"state_ids": np.array(ids), "choice_logits": ls.choice, "mask": ls.mask, "q_hat": ls.q,
               "yesno_logits": ls.yesno, "yesno_y": ls.yesno_y, "yesno_valid": ls.yesno_valid}
+    if present_perm is not None:  # presented position j = original option present_perm[row, j]
+        arrays["present_perm"] = present_perm
+        res["present_shuffle"] = int(args.present_shuffle)
     members = getattr(model, "last_members", None)
     if members:  # N1: the other mean of the same M reads (post-affine scores), scored with the same temperatures
         alt = "logit" if getattr(model, "permutation_mean", "prob") == "prob" else "prob"
@@ -418,6 +443,8 @@ def main(argv=None):
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--choice-permutations", type=int, default=None, help="d1 only, N1: M copies of the choice question")
     r.add_argument("--permutation-mean", default="prob", choices=["prob", "logit"], help="d1 only, N1")
+    r.add_argument("--present-shuffle", type=int, default=None,
+                   help="N1 two-pass: present every row's options in the fixed shuffle m (choice_permutation(K, m))")
     r.add_argument("--images", default="normal", choices=["normal", "grey"], help="diagnostic: grey = frames -> 128")
     r.add_argument("--tiny-d1", nargs=2, metavar=("SRC_DIR", "TOKENIZER_DIR"), default=None, help=argparse.SUPPRESS)
     r.add_argument("--tiny-glide", default=None, metavar="SRC_DIR", help=argparse.SUPPRESS)
