@@ -49,7 +49,7 @@ from typing import Any, Sequence
 import numpy as np
 
 from .heads import YESNO, HeadOutput, QMode
-from .model import LRU, image_key
+from .model import LRU, _linearize_patch_embed, image_key
 from .model_d1 import D1_CHOICE_SINGLE_INSTRUCTIONS, d1_questions, d1_state, option_names
 from .prompt import ArbiterPrompt
 
@@ -214,7 +214,7 @@ class GlideAdapter(_module_base()):
 
     def __init__(self, glide, rt: GlideRuntime, q_mode: QMode = "softmax", calibration_mode: str = "raw",
                  readout_dtype: str = "float32", option_list: str = "names", include_done_when: bool = True,
-                 dedup_images: bool = False):
+                 dedup_images: bool = False, linear_patch_embed: bool = True):
         super().__init__()
         torch = _torch()
         if calibration_mode not in CALIBRATIONS:
@@ -227,6 +227,7 @@ class GlideAdapter(_module_base()):
         self.readout_dtype = readout_dtype
         self.dedup_images = dedup_images
         self.temperature = float(glide.temperature)
+        self.linear_patch_embed = False
         self.choice_affine = torch.nn.Parameter(torch.tensor([1.0, 0.0]))
         self.choice_affine.requires_grad_(q_mode != "softmax")
         self.meta: dict[str, Any] = {"option_list": option_list, "include_done_when": include_done_when,
@@ -234,6 +235,22 @@ class GlideAdapter(_module_base()):
                                      "prompt_format": glide.config.get("prompt_format"),
                                      "attention_mode": glide.config.get("attention_mode"),
                                      "temperature": self.temperature}
+        if linear_patch_embed:
+            self.linearize_patch_embed()
+
+    def linearize_patch_embed(self) -> int:
+        """The vision patch embedding is a Conv3d with kernel == stride; on the 5090 (torch 2.9.1, bf16) it runs
+        aten::slow_conv_dilated3d: ~2M tiny kernels, ~7 s per state. Replace it by the equivalent Linear (d3's fix,
+        ``model._linearize_patch_embed``). Changes the vendor object too (shared network). Same math; bf16 rounding
+        differs from the conv (reported by grad_check_glide)."""
+        if self.network.visual is None or self.linear_patch_embed:
+            return 0
+        n = _linearize_patch_embed(self.network.visual)
+        if n == 0:
+            raise RuntimeError("no Conv3d patch embedding found to linearize")
+        self.linear_patch_embed = True
+        self.meta["linear_patch_embed"] = True
+        return n
 
     # ---- head interface ----
     def encode(self, prompts: Sequence[ArbiterPrompt]) -> GlideBatch:
@@ -394,7 +411,7 @@ class GlideAdapter(_module_base()):
             raise ValueError(f"{d}: not a GLiDE adapter (kind={meta.get('kind')!r})")
         if self.calibration_mode != "raw":
             raise ValueError("a fine-tuned GLiDE reads raw logits (its own temperatures.json): calibration_mode='raw'")
-        for k in ("option_list", "include_done_when", "vision"):
+        for k in ("option_list", "include_done_when", "vision"):  # linear_patch_embed: same math, not checked
             if meta.get(k) != self.meta.get(k):
                 raise ValueError(f"{d}: trained with {k}={meta.get(k)!r}, this model uses {self.meta.get(k)!r}")
         if not hasattr(self, "_lora_cfg"):
@@ -431,7 +448,7 @@ class GlideAdapter(_module_base()):
     def from_pretrained(cls, model_dir: str | None = None, *, vision: bool = True, lora_dir: str | None = None,
                         device: str = "cuda:0", q_mode: QMode | None = None, calibration_mode: str = "raw",
                         readout_dtype: str = "float32", option_list: str = "names", include_done_when: bool = True,
-                        dedup_images: bool = False) -> "GlideAdapter":
+                        dedup_images: bool = False, linear_patch_embed: bool = True) -> "GlideAdapter":
         """REMOTE ONLY (RTX 5090): the vendor loader ``Glide.from_pretrained`` on ``model_dir`` (see
         scripts/remote/glide_graft_vision.py). vision=False ignores the grafted tower (GLiDE as released)."""
         model_dir = model_dir or os.environ.get("GLIDE_MODEL_DIR", DEFAULT_MODEL_DIR)
@@ -442,7 +459,7 @@ class GlideAdapter(_module_base()):
             raise RuntimeError(f"{model_dir}: no vision tower loaded (run scripts/remote/glide_graft_vision.py)")
         m = cls(g, rt, q_mode=q_mode or ("sigmoid" if lora_dir else "softmax"), calibration_mode=calibration_mode,
                 readout_dtype=readout_dtype, option_list=option_list, include_done_when=include_done_when,
-                dedup_images=dedup_images)
+                dedup_images=dedup_images, linear_patch_embed=linear_patch_embed)
         m.model_dir = str(model_dir)
         m.repo, m.revision = GLIDE_REPO, GLIDE_REVISION
         if lora_dir is not None:
@@ -459,7 +476,8 @@ def glide_from_config(cfg: dict, lora_dir: str | None = None, **over) -> GlideAd
         q_mode=m.get("q_mode"), calibration_mode=m.get("calibration", "raw"),
         readout_dtype=m.get("readout_dtype", "float32"), option_list=m.get("option_list", "names"),
         include_done_when=bool(cfg.get("prompt", {}).get("include_done_when", True)),
-        dedup_images=bool(m.get("dedup_images", False)))
+        dedup_images=bool(m.get("dedup_images", False)),
+        linear_patch_embed=bool(m.get("linear_patch_embed", True)))
 
 
 # ==========================================================================
@@ -467,7 +485,7 @@ def glide_from_config(cfg: dict, lora_dir: str | None = None, **over) -> GlideAd
 # ==========================================================================
 def tiny_glide_adapter(src_dir: str | Path, seed: int = 0, q_mode: QMode = "softmax", vision: bool = True,
                        hidden: int = 32, calibration_mode: str = "raw", readout_dtype: str = "float32",
-                       dedup_images: bool = False) -> GlideAdapter:
+                       dedup_images: bool = False, linear_patch_embed: bool = True) -> GlideAdapter:
     """A randomly initialised 4-layer Qwen3.5 (3 linear + 1 full attention, optional 1-block vision tower) inside
     the checkpoint's own ``_Network`` / ``Glide`` classes, for CPU tests of the layout, the readout, parity with
     ``Glide.decide`` and gradient flow. ``src_dir`` holds the repo's ``glide/`` package, decision_config.json,
@@ -508,4 +526,4 @@ def tiny_glide_adapter(src_dir: str | Path, seed: int = 0, q_mode: QMode = "soft
         net.readout.weight.normal_(0, 0.5)
     g = rt.model.Glide(net, tok, config, device="cpu")
     return GlideAdapter(g, rt, q_mode=q_mode, calibration_mode=calibration_mode, readout_dtype=readout_dtype,
-                        dedup_images=dedup_images)
+                        dedup_images=dedup_images, linear_patch_embed=linear_patch_embed)

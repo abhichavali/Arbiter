@@ -108,7 +108,8 @@ def main(argv=None):
     ap.add_argument("--lr", type=float, default=None)
     ap.add_argument("--ratio", type=float, default=0.5)
     ap.add_argument("--parity-tol", type=float, default=0.005)
-    ap.add_argument("--gate", default="model_perseq_nograd", help="the parity entry that gates (the configs' path)")
+    ap.add_argument("--gate", default="model_perseq_nograd",
+                    help="the parity entry that gates (logic parity; the linpatch rows show the Linear patch-embed drift)")
     ap.add_argument("--out", default=None)
     args = ap.parse_args(argv)
     import torch
@@ -121,11 +122,11 @@ def main(argv=None):
     report: dict = {"config": args.config, "checks": {}}
     t0 = time.time()
     if args.tiny:
-        model = tiny_glide_adapter(args.tiny, vision=bool(args.tiny_vision))
+        model = tiny_glide_adapter(args.tiny, vision=bool(args.tiny_vision), linear_patch_embed=False)
         pcfg = PromptConfig(n_frames=2 if args.tiny_vision else 0, stereo=False, image_hw=(32, 32), proprio=False)
         targets, lr, amp, r = GLIDE_LORA_TARGETS, args.lr or 1e-2, False, 8
     else:
-        model = glide_from_config(cfg, calibration="raw", q_mode="softmax")
+        model = glide_from_config(cfg, calibration="raw", q_mode="softmax", linear_patch_embed=False)
         pcfg = prompt_config(cfg)
         lcfg = cfg.get("lora", {})
         targets, lr, amp, r = lcfg.get("target_modules", GLIDE_LORA_TARGETS), args.lr or 2e-4, True, lcfg.get("r", 16)
@@ -146,6 +147,15 @@ def main(argv=None):
             model.readout_dtype, model.dedup_images = dtype, dedup
             for grad in (False, True):
                 par[f"{dtype}_{'dedup' if dedup else 'perseq'}_{'grad' if grad else 'nograd'}"] = compare(
+                    our_reads(model, prompts, grad), ref, args.parity_tol)
+    # the configs' path: patch embedding as a Linear (the vendor's Conv3d runs a ~7 s/state fallback on the 5090),
+    # compared with the vendor's UNMODIFIED conv path (ref above, computed before linearizing)
+    if model.network.visual is not None:
+        model.linearize_patch_embed()
+        for dtype in ("model", "float32"):
+            model.readout_dtype, model.dedup_images = dtype, False
+            for grad in (False, True):
+                par[f"{dtype}_perseq_linpatch_{'grad' if grad else 'nograd'}"] = compare(
                     our_reads(model, prompts, grad), ref, args.parity_tol)
     model.readout_dtype, model.dedup_images = keep
     report["runtime_parity"] = par

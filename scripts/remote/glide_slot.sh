@@ -27,6 +27,11 @@ for p in ${WAIT_PIDS:-}; do
 done
 say "start; ${WAIT_PIDS:-no} pids gone; $(nvidia-smi --query-gpu=memory.used --format=csv,noheader) used; $(left) s to ${DEADLINE}"
 
+# ---------------------------------------------------------------- (0) check: vendor parity (conv and Linear patch
+# embedding), grads, overfit -- A only (variant B dropped)
+"${GLIDE_PY}" -m cove.arbiter.grad_check_glide --config configs/glide/arbiter_glide_b1.yaml \
+  --data "${PERSIST}/data/r2/labels/v13_k1_proprio/train.jsonl" --out "${GOUT}/check/grad_check_vis.json" \
+  > "${LOGS}/check_vis_run2.log" 2>&1 || say "check A: gate failed or error (see ${LOGS}/check_vis_run2.log)"
 # ---------------------------------------------------------------- (1) micro-benchmark
 BENCH="${GOUT}/latency/glide_zeroshot_vis.json"
 BENCH_ITERS=40 GLIDE_VARIANT=vis bash scripts/remote/glide_run.sh latency || say "latency zero-shot failed"
