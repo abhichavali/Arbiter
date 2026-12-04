@@ -94,18 +94,6 @@
    400
   ],
   [
-   "d3_zeroshot",
-   400
-  ],
-  [
-   "d1_zeroshot",
-   440
-  ],
-  [
-   "d3_zeroshot",
-   440
-  ],
-  [
    "d1_lora_b12",
    400
   ],
@@ -127,30 +115,42 @@
   ],
   [
    "d1_zeroshot",
-   480
+   440
   ],
   [
-   "d3_zeroshot",
+   "d1_zeroshot",
    480
   ],
   [
    "d1_zeroshot",
-   520
-  ],
-  [
-   "d3_zeroshot",
    520
   ],
   [
    "d1_zeroshot",
    560
+  ],
+  [
+   "d3_zeroshot",
+   400
+  ],
+  [
+   "d3_zeroshot",
+   440
+  ],
+  [
+   "d3_zeroshot",
+   480
+  ],
+  [
+   "d3_zeroshot",
+   520
   ],
   [
    "d3_zeroshot",
    560
   ]
  ],
- "block_order_note": "r2b replication first; zero-shot blocks at offsets 400 and 440 fill the time until the b12 adapter exists; then the PRIMARY arm d1_lora_b12 runs all five blocks so a credit stop hits the descriptive arms, not the primary; then the remaining zero-shot blocks. If the queue reaches d1_lora_b12 before its adapter is on the box it stops there (no block directory is made) and is restarted after the addendum. One block at a time (GPU lock). Order fixed here before any outcome.",
+ "block_order_note": "REVISED 2026-12-04T03:57Z, before any test block ran (plumbing on validation only): r2b replication, one d1_zeroshot block while the b12 adapter finishes, then the PRIMARY arm d1_lora_b12 (five blocks), then the rest of d1_zeroshot, then d3_zeroshot last. Reason: the validation plumbing run showed d3_zeroshot takes about 2.2 s per loop step (per-question prompts) with 0 successes, so its blocks would take about 100 min each and would delay the primary arm past the deadline. Only the order changed; arms, seeds, criteria and settings are unchanged. If the queue reaches d1_lora_b12 before its adapter is on the box it stops there (no block directory is made) and is restarted after the addendum.",
  "infrastructure_rule": "a block that crashes or ends incomplete (box stop, API outage, server death) is renamed ARM_offOFF_FAILED1 (never overwritten or deleted) and rerun whole once on the same seeds; a second failure (_FAILED2) stops the test; every rerun reported. Applied per arm-block (arms run separately).",
  "api_spend": "round two: judge $2.14 per 200 Arbiter episodes; estimate 16 blocks + 4 plumb runs ~ $8; ledger total recorded at FINAL",
  "caveats": [
@@ -167,6 +167,8 @@
   "d1_zeroshot": "0/26 (all 900-step timeouts), 518 s; Arbiter call p50 79 ms; goal_reached stays ~0.01-0.27 (< 0.8 threshold) so done never fires (0 done), finished options are restarted (1,511 starts), stage never advances (final level 0). Expect d1_zeroshot near 0 on test under the round-two Switcher; descriptive arm, no tuning allowed by this plan",
   "boss_note": "Known before FINAL: d1_zeroshot scored 0/26 on validation with the mock planner because its goal_reached never crosses 0.8. The arm still runs as declared (shipped readout, round-two Switcher, no tuning); a near-zero result is reported as such. Any threshold-calibrated zero-shot variant would be a separate, validation-tuned arm and is not part of this test."
  },
- "addenda": [],
+ "addenda": [
+  "2026-12-04T03:57Z (boss): block_order revised before any test block; see block_order_note. Plumbing on validation (12 episodes, Sonnet judge): d3_r2b 8/12, d1_zeroshot 0/12, d3_zeroshot still running at the time (0 successes at step 600)."
+ ],
  "offline_validation_2026_12_04": "known before FINAL (validation rows only, 1,232 rows/24 episodes): top-1 d3 zero-shot .130, d1 zero-shot .167, d1 LoRA b1 final .346, d3 r2a .381, d3 r2b .448. The b12 adapter's validation numbers will exist before its test blocks; they select nothing (final adapter fixed above)."
 }
