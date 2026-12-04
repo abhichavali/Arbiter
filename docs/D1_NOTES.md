@@ -87,6 +87,8 @@ logic. (*) The plain-choice gap (.08, also in fp32) was the check's fault: its r
 ALONE, ours packs it with the 3 nouls, and under `set` attention the state reads every packed question, so the
 answers differ. The reference now sends the same 4-question request. Consequences:
 - zero-shot configs set `fuse_projections: true`: the runtime's own fused matmuls, i.e. `system_one`'s numbers;
+- the zero-shot readout (`readout_dtype: model`) applies the FULL LM head in bf16 and then reads the tokens, as
+  `slots.split` does (a row-subset GEMM rounds bf16 logits differently: ~.01 in P on the fused model);
 - `grad_check_d1` gates on that path (fused, model-dtype head, no grad) at tol 0.005: it should agree with
   `system_one` to bf16 head rounding; anything larger is a logic error. The unfused training path is reported, not
   gated (its bf16 gap of up to ~.02 is numeric, shown by fp32; d3's parity was .0076).

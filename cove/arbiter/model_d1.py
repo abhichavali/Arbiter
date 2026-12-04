@@ -451,11 +451,13 @@ class D1Adapter(_module_base()):
         torch = _torch()
         h = self.slot_hidden(batch)
         head = self.rt.slots.output_head(self.backbone)
-        w = head.weight[torch.tensor(batch.tokens, device=head.weight.device)]
+        toks = torch.tensor(batch.tokens, device=head.weight.device)
         with torch.autocast(device_type=h.device.type, enabled=False):
             if self.readout_dtype == "float32":
-                return h.float() @ w.float().T
-            return torch.nn.functional.linear(h, w).float()  # the model dtype, as the shipped LM head
+                return h.float() @ head.weight[toks].float().T
+            # exactly the shipped path (slots.split): the full LM head in the model dtype, then the read tokens.
+            # bf16 logits of magnitude ~20 are quantised at 0.125; a row-subset GEMM rounds differently (~0.01 in P)
+            return head(h).float()[:, toks]
 
     def forward(self, batch: D1Batch) -> HeadOutput:
         torch = _torch()
