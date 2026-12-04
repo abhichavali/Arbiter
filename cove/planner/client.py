@@ -92,7 +92,10 @@ class PlannerClient:
             key = os.environ.get("ANTHROPIC_API_KEY")
             if not key:
                 raise RuntimeError("ANTHROPIC_API_KEY is not set")
-            client = anthropic.Anthropic(api_key=key, timeout=cfg.timeout_s, max_retries=cfg.max_retries)
+            # a key that is not scoped to a workspace needs the workspace id on every request (env only, like the key)
+            ws = os.environ.get("ANTHROPIC_WORKSPACE_ID")
+            client = anthropic.Anthropic(api_key=key, timeout=cfg.timeout_s, max_retries=cfg.max_retries,
+                                         default_headers={"anthropic-workspace-id": ws} if ws else None)
             del key
         self._client = client
 
