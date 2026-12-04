@@ -40,7 +40,7 @@ import yaml
 
 from .calibration import collect_logits, fit_temperatures, apply_temperatures, save_temperatures
 from .dataset import LabeledDataset
-from .losses import LOSSES, LossWeights, decision_loss
+from .losses import LOSSES, LossWeights, decision_loss, order_consistency, split_head
 from .prompt import PromptConfig
 
 REPO = Path(__file__).resolve().parents[2]
@@ -304,6 +304,10 @@ def train(cfg: dict, budget: dict, args, model=None) -> dict:
     check_plan(planned, cap_h)
 
     model = model if model is not None else build_model(cfg, args)
+    if t_cfg.get("init_adapter"):  # continue from a finished adapter (LoRA + choice affine); optimizer starts fresh
+        model.load_lora(t_cfg["init_adapter"])
+        print(f"[train_lora] initialised from adapter {t_cfg['init_adapter']}")
+    oc_w = float(t_cfg.get("order_consistency", 0.0))  # 0 = off (the v4b recipe)
     dev = model.device
     on_cuda = getattr(dev, "type", "cpu") == "cuda"
     if t_cfg.get("gradient_checkpointing", True):
@@ -365,7 +369,8 @@ def train(cfg: dict, budget: dict, args, model=None) -> dict:
 
     try:
         while st.step < total_steps and not stop["flag"]:
-            batches = train_ds.batches(bs, rng, shuffle=True, augment=True)
+            batches = (train_ds.pair_batches(bs, rng) if oc_w > 0
+                       else train_ds.batches(bs, rng, shuffle=True, augment=True))
             for _ in range(st.batch_in_epoch):  # skip consumed micro-batches when resuming mid-epoch
                 next(batches, None)
             # micro-batches accumulated since the last optimizer step. Checkpoints are written right after a
@@ -373,10 +378,23 @@ def train(cfg: dict, budget: dict, args, model=None) -> dict:
             # the epoch end, so the optimizer always steps and no gradient leaks into the next epoch.
             pending = 0
             n_micro = 0
-            for (prompts, tgt), last in _lookahead(batches):
-                with amp:
-                    head = model(model.encode(prompts))
-                lo = decision_loss(head, tgt, q_mode, weights, kind=loss_kind)
+            for item, last in _lookahead(batches):
+                if oc_w > 0:  # order-consistency: both views in one forward (2B rows)
+                    prompts, tgt, tgt2, pis = item
+                    with amp:
+                        head = model(model.encode(prompts))
+                    h1, h2 = split_head(head, len(pis))
+                    lo = decision_loss(h1, tgt, q_mode, weights, kind=loss_kind)
+                    lo2 = decision_loss(h2, tgt2, q_mode, weights, kind=loss_kind)
+                    oc_c, oc_y = order_consistency(h1, h2, pis, q_mode)
+                    lo.total = 0.5 * (lo.total + lo2.total) + oc_w * (oc_c + oc_y)
+                    lo.per_question.update(oc_choice=float(oc_c.detach()), oc_yesno=float(oc_y.detach()))
+                    prompts = prompts[: len(pis)]
+                else:
+                    prompts, tgt = item
+                    with amp:
+                        head = model(model.encode(prompts))
+                    lo = decision_loss(head, tgt, q_mode, weights, kind=loss_kind)
                 (lo.total / accum).backward()
                 pending += 1
                 n_micro += 1

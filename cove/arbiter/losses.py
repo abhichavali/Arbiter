@@ -193,3 +193,36 @@ def collate_targets(targets, Kmax: int | None = None) -> TargetBatch:
                            dtype=torch.long)
     return TargetBatch(q=torch.from_numpy(q), mask=torch.from_numpy(mask), yesno=torch.from_numpy(yn),
                        yesno_valid=torch.from_numpy(yv), aux=aux, aux_valid=aux_v, row_weight=rw, happening=hap)
+
+
+def split_head(head: HeadOutput, B: int) -> tuple[HeadOutput, HeadOutput]:
+    """A head over 2B rows (view 1 then view 2) -> two heads of B rows."""
+    def part(sl):
+        return HeadOutput(choice_logits=head.choice_logits[sl], choice_mask=head.choice_mask[sl],
+                          yesno_logits=head.yesno_logits[sl], choice_affine=head.choice_affine,
+                          aux_logits=None if head.aux_logits is None else head.aux_logits[sl],
+                          happening_logits=None if head.happening_logits is None else head.happening_logits[sl])
+    return part(slice(0, B)), part(slice(B, 2 * B))
+
+
+def order_consistency(h1: HeadOutput, h2: HeadOutput, pis, q_mode: QMode):
+    """Symmetric KL between the per-option Bernoulli reads of two option orders, after un-permuting view 2, plus
+    the same for the three yes/no reads: SKL(p, q) = KL(p||q) + KL(q||p) = (p - q) * (logit p - logit q).
+    Choice term: mean over each prompt's options, then over prompts. Returns (choice term, yes/no term)."""
+    import torch
+
+    from .heads import choice_scores
+
+    s1, s2 = choice_scores(h1, q_mode), choice_scores(h2, q_mode)
+    B, Kmax = s1.shape
+    inv = torch.zeros(B, Kmax, dtype=torch.long, device=s1.device)
+    for i, pi in enumerate(pis):
+        for j, k in enumerate(pi):
+            inv[i, k] = j  # view-1 option k sits at view-2 position j
+    s2u = s2.gather(1, inv)
+    m = h1.choice_mask.float()
+    skl = (torch.sigmoid(s1) - torch.sigmoid(s2u)) * (s1 - s2u) * m
+    c = (skl.sum(-1) / m.sum(-1).clamp(min=1)).mean()
+    z1, z2 = h1.yesno_logits.float(), h2.yesno_logits.float()
+    y = ((torch.sigmoid(z1) - torch.sigmoid(z2)) * (z1 - z2)).mean()
+    return c, y

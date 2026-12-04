@@ -327,6 +327,9 @@ def test_lfm3_configs():
         if "oaq" in p.stem:
             exp |= {("model", "readout")}
             assert c["model"]["readout"] == "oaq"
+        if p.stem.endswith("_oc"):
+            exp |= {("train", k) for k in ("lr", "init_adapter", "order_consistency", "warmup_steps", "eval_every")}
+            assert c["train"]["order_consistency"] == 1.0 and c["train"]["lr"] == 2e-5
         if p.stem.endswith("oaq19"):
             exp |= {("model", "set_size")}
             assert c["model"]["set_size"] == 19
@@ -521,3 +524,95 @@ def test_lagged_frames_at_runtime():
     assert [int(im[0, 0, 0]) for im in p.images] == [6, 30]
     assert [int(im[0, 0, 0]) for im in build_prompt(ArbiterInput("g", "s", hist, opts, None),
                                                     replace(cfg, frame_lag_steps=None)).images] == [24, 30]
+
+
+# ------------------------------------------------------------------ order-consistency regularisation
+def _oc_heads(B=3, K=5, seed=0):
+    from cove.arbiter.heads import HeadOutput
+
+    g = torch.Generator().manual_seed(seed)
+    z = torch.randn(B, K, generator=g, requires_grad=True)
+    mask = torch.ones(B, K, dtype=torch.bool)
+    yn = torch.randn(B, 3, generator=g, requires_grad=True)
+    aff = torch.tensor([1.2, 0.3])
+    return HeadOutput(choice_logits=z, choice_mask=mask, yesno_logits=yn, choice_affine=aff)
+
+
+def test_order_consistency_zero_when_reads_agree_and_unpermutes():
+    from cove.arbiter.heads import HeadOutput
+    from cove.arbiter.losses import order_consistency
+
+    h1 = _oc_heads()
+    ident = [list(range(5))] * 3
+    c, y = order_consistency(h1, h1, ident, "sigmoid")
+    assert float(c) == 0.0 and float(y) == 0.0
+    pis = [[2, 0, 4, 1, 3], [4, 3, 2, 1, 0], [0, 1, 2, 3, 4]]
+    z2 = torch.stack([h1.choice_logits[i, pi] for i, pi in enumerate(pis)])  # view 2 = view 1 re-ordered
+    h2 = HeadOutput(choice_logits=z2, choice_mask=h1.choice_mask, yesno_logits=h1.yesno_logits,
+                    choice_affine=h1.choice_affine)
+    c, y = order_consistency(h1, h2, pis, "sigmoid")
+    assert abs(float(c)) < 1e-7 and float(y) == 0.0
+    c_wrong, _ = order_consistency(h1, h2, ident, "sigmoid")  # wrong un-permutation -> disagreement
+    assert float(c_wrong) > 1e-3
+    h3 = _oc_heads(seed=1)
+    c, y = order_consistency(h1, h3, pis, "sigmoid")
+    (c + y).backward()
+    assert float(c) > 0 and float(y) > 0
+    assert h1.choice_logits.grad.abs().sum() > 0 and h3.choice_logits.grad.abs().sum() > 0
+    assert h1.yesno_logits.grad.abs().sum() > 0
+    p, q = torch.sigmoid(torch.tensor(0.7)), torch.sigmoid(torch.tensor(-0.4))  # closed form = KL(p||q) + KL(q||p)
+    kl = lambda a, b: a * torch.log(a / b) + (1 - a) * torch.log((1 - a) / (1 - b))  # noqa: E731
+    assert abs(float((p - q) * (0.7 + 0.4)) - float(kl(p, q) + kl(q, p))) < 1e-6
+
+
+def test_get_pair_same_subset_other_order(tmp_path):
+    make_synthetic(tmp_path, 4, seed=0, K=8, split="train", hw=(16, 16))
+    ds = LabeledDataset(tmp_path / "train.jsonl", PromptConfig(n_frames=2, stereo=False, image_hw=(16, 16),
+                                                               subset_min=4, subset_max=8))
+    rng = np.random.default_rng(0)
+    for i in range(4):
+        p1, t1, p2, t2, pi = ds.get_pair(i, rng)
+        assert sorted(pi) == list(range(p1.K)) and p2.K == p1.K
+        assert [o.id for o in p2.options] == [p1.options[j].id for j in pi]
+        assert np.array_equal(t2.q, t1.q[pi]) and np.array_equal(t2.yesno, t1.yesno)
+        assert p2.images is p1.images and p2.current_option_id == p1.current_option_id
+        assert p2.perm == [p1.perm[j] for j in pi]
+        assert p2.question("choice").state == p1.question("choice").state
+    batch = next(ds.pair_batches(2, np.random.default_rng(1)))
+    prompts, ta, tb, pis = batch
+    assert len(prompts) == 4 and ta.q.shape == tb.q.shape and len(pis) == 2
+
+
+@needs_src
+def test_tiny_order_consistency_training_from_an_adapter(tmp_path):
+    from cove.arbiter.model_d1 import tiny_d1_adapter
+    from cove.arbiter.train_lora import train
+
+    make_synthetic(tmp_path, 6, seed=0, K=6, split="train", hw=(16, 16))
+    make_synthetic(tmp_path, 4, seed=1, K=6, split="val", hw=(16, 16))
+    base = {"prompt": {"n_frames": 0, "subset_min": 3, "subset_max": 6},
+            "train": {"loss": "ce", "lr": 1e-2, "batch_size": 2, "grad_accum": 1, "max_steps": 2, "eval_every": 100,
+                      "log_every": 1, "gradient_checkpointing": False, "est_sec_per_example": 0.001}}
+
+    def args(out):
+        return argparse.Namespace(train=str(tmp_path / "train.jsonl"), val=str(tmp_path / "val.jsonl"),
+                                  out=str(tmp_path / out), ledger=str(tmp_path / "l.jsonl"), smoke=False,
+                                  max_steps=None, tiny=False, tiny_qwen=False)
+
+    m = tiny_d1_adapter(SRC, TOK)
+    m.add_lora(r=4, alpha=8, dropout=0.0, target_modules=TINY_TARGETS)
+    train(base, {"gpu": {"max_hours_per_run": 1}}, args("a"), model=m)
+    m2 = tiny_d1_adapter(SRC, TOK)
+    m2.add_lora(r=4, alpha=8, dropout=0.0, target_modules=TINY_TARGETS)
+    cfg = json.loads(json.dumps(base))
+    cfg["train"].update(init_adapter=str(tmp_path / "a" / "final"), order_consistency=1.0, lr=1e-3)
+    import cove.arbiter.train_lora as tl
+
+    sd_a = {k: v.clone() for k, v in m.lora_state_dict().items()}
+    res = train(cfg, {"gpu": {"max_hours_per_run": 1}}, args("b"), model=m2)
+    assert res["steps"] == 2
+    log = [json.loads(l) for l in (tmp_path / "b" / "train_log.jsonl").read_text().splitlines() if '"step"' in l]
+    assert all("oc_choice" in r and "oc_yesno" in r for r in log) and log[0]["oc_choice"] >= 0
+    sd_b = m2.lora_state_dict()
+    assert any(not torch.equal(sd_a[k], sd_b[k]) for k in sd_a if k in sd_b)  # it trained further
+    assert tl  # noqa

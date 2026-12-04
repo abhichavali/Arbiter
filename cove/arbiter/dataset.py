@@ -148,6 +148,7 @@ class LabeledDataset:
             pr = self.proprio[i]
             if pr is not None:
                 ptxt = proprio_text(pr["w"], pr["ee"], pr["lags"], rng=rng)
+        self._last_ptxt = ptxt  # get_pair rebuilds the second view with the same proprio text
         start = self.start_frames[i] if self.cfg.start_frame else None
         lag = self.lag_frames[i] if self.cfg.frame_lag_steps else None
         prompt = build_prompt_from_parts(ex.goal, ex.subgoal, self.images(ex, start, lag), ex.options, cur, self.cfg, rng,
@@ -161,6 +162,35 @@ class LabeledDataset:
             if prompt.options[int(np.argmax(tgt.q))].kind == "recovery":
                 tgt.row_weight = self.recovery_row_weight
         return prompt, tgt
+
+    def get_pair(self, i: int, rng: np.random.Generator):
+        """Order-consistency views: (prompt1, targets1, prompt2, targets2, pi). View 1 = ``get(i, rng)`` (random
+        subset and order); view 2 = the SAME options, frames, proprio text and targets in another random order:
+        view-2 position j shows view-1 option ``pi[j]``."""
+        from .prompt import PromptTargets
+
+        p1, t1 = self.get(i, rng)
+        ex, cur = self.items[i]
+        pi = [int(j) for j in rng.permutation(p1.K)]
+        shown = [p1.options[j] for j in pi]
+        cfg2 = replace(self.cfg, max_options=max(self.cfg.max_options, len(shown)))
+        p2 = build_prompt_from_parts(ex.goal, ex.subgoal, p1.images, shown, cur, cfg2, None, proprio=self._last_ptxt)
+        assert [o.id for o in p2.options] == [o.id for o in shown]
+        p2.perm = [p1.perm[j] for j in pi]
+        t2 = PromptTargets(q=np.asarray(t1.q)[pi], yesno=t1.yesno, yesno_valid=t1.yesno_valid, aux=t1.aux,
+                           aux_valid=t1.aux_valid, row_weight=t1.row_weight, happening=t1.happening)
+        return p1, t1, p2, t2, pi
+
+    def pair_batches(self, batch_size: int, rng: np.random.Generator):
+        """Shuffled batches of order-consistency pairs: (prompts1 + prompts2, targets1, targets2, pis)."""
+        from .losses import collate_targets
+
+        idx = rng.permutation(len(self))
+        for s in range(0, len(idx), batch_size):
+            ps = [self.get_pair(int(i), rng) for i in idx[s:s + batch_size]]
+            K = max(len(p[1].q) for p in ps)
+            yield ([p[0] for p in ps] + [p[2] for p in ps], collate_targets([p[1] for p in ps], K),
+                   collate_targets([p[3] for p in ps], K), [p[4] for p in ps])
 
     def batches(self, batch_size: int, rng: np.random.Generator | None, shuffle: bool = True,
                 augment: bool = True) -> Iterator[tuple[list[ArbiterPrompt], "object"]]:
