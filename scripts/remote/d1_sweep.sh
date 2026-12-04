@@ -14,7 +14,7 @@ source "${PERSIST}/d1_env.sh" >/dev/null
 cd "${TREE}"
 say0() { printf '[d1_sweep] tree %s\n' "${TREE}"; }; say0
 export PYTHONUNBUFFERED=1 OMP_NUM_THREADS="${OMP_NUM_THREADS:-8}"
-RUNS="${PERSIST}/runs"; OUT="${RUNS}/d1v"; LOGS="${PERSIST}/logs/d1v"
+RUNS="${PERSIST}/runs"; OUT="${D1V_OUT:-${RUNS}/d1v}"; LOGS="${D1V_LOGS:-${PERSIST}/logs/d1v}"  # box 2: runs/d1_sweep
 VAL="${PERSIST}/data/r2/labels/v13_k1_proprio/val.jsonl"
 TR="${PERSIST}/data/r2/labels/v13_k1_proprio/train.jsonl"
 REF=("${RUNS}/d1/offline/d1_b1.json" "${RUNS}/d1/offline/d3_r2a.json")
@@ -27,7 +27,7 @@ if [ "${WAIT_FOR_QUEUE_EXIT:-0}" = 1 ]; then
 fi
 
 variant() {
-  local v="$1" cfg="configs/d1/sweep_b1_$1.yaml" run="${RUNS}/d1v/lora_$1"
+  local v="$1" cfg="configs/d1/sweep_b1_$1.yaml" run="${OUT}/lora_$1"
   [ -f "${cfg}" ] || { say "no ${cfg}"; return 1; }
   if [ ! -s "${run}/final/val_metrics.json" ]; then
     say "train ${v}"
@@ -41,13 +41,14 @@ variant() {
     "${D1_PY}" -m cove.arbiter.offline_eval run --config "${cfg}" --val "${VAL}" --adapter "${run}/final" \
       --name "b1_${v}" --out "${o}" > "${LOGS}/offline_${v}.log" 2>&1 || { say "offline ${v} FAILED"; return 1; }
   fi
+  ls "${REF[@]}" >/dev/null 2>&1 || { say "no reference JSONs here: compare skipped"; return 0; }
   "${D1_PY}" -m cove.arbiter.offline_eval compare --ref "b1_${v}" --out "${OUT}/offline/compare_b1_${v}.json" \
     "${o}" "${REF[@]}" > "${LOGS}/compare_${v}.log" 2>&1
   tail -n 6 "${LOGS}/compare_${v}.log"
 }
 
 latency() {
-  local v="$1" cfg="configs/d1/sweep_b1_$1.yaml" run="${RUNS}/d1v/lora_$1"
+  local v="$1" cfg="configs/d1/sweep_b1_$1.yaml" run="${OUT}/lora_$1"
   local hw; hw=$("${D1_PY}" -c "import yaml; print(yaml.safe_load(open('${cfg}'))['prompt']['image_hw'][0])")
   say "latency ${v} (image ${hw} px; other GPU processes: $(nvidia-smi --query-compute-apps=pid --format=csv,noheader | wc -l))"
   "${D1_PY}" -m cove.arbiter.bench_latency --kind d1 --config "${cfg}" --lora "${run}/final" --readout-modes packed \
