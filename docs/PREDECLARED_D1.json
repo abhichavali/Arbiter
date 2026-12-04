@@ -1,5 +1,5 @@
 {
- "status": "FINAL (boss, 2026-12-04T03:10Z; approved before any test block or plumbing run; d1_lora_b12 adapter/temperature/code md5s are added by timestamped addendum when the b12 run ends, before its first block; nothing else changes after this point)",
+ "status": "FINAL (boss, revision 2 at 2026-12-04T08:20Z, before any test block; revision 1 was FINAL at 03:10Z; no test-split episode has been run under either). Scope reduced at the user's instruction to ONE arm, d1_lora_b12; see addenda.",
  "written_at": "draft 2026-12-03 (test worker); FINAL 2026-12-04 (boss)",
  "plan": "docs/D1_TEST_PLAN.md (branch d1)",
  "question": "Does LiquidAI d1-2B as the Arbiter (rank-16 LoRA on round-two labels; and zero-shot) match or beat the round-two results on the round-two test design?",
@@ -57,10 +57,10 @@
    "base_revision": "df99bf4ca4418bc6908ee68e9b7479af1f3b8800"
   },
   "d1_lora_b12": {
-   "arbiter_code_md5": "TO_FILL (pins run when the adapter is on the box)",
-   "config_md5": "TO_FILL (pins run when the adapter is on the box)",
-   "adapter_md5": "TO_FILL_ON_ARRIVAL",
-   "temperatures_md5": "TO_FILL_ON_ARRIVAL",
+   "arbiter_code_md5": "3d50c6b1bad1f33ee166592c4d26207f",
+   "config_md5": "3467c1ed8e457076c955957ff2929dfe",
+   "adapter_md5": "839eb7285129e311dcd86eff448e5205",
+   "temperatures_md5": "78ab188f70f4a19507fb7615c8b62261",
    "code_md5_v2": "2184933c5c7740f5afbfef564b69dc40",
    "base_revision": "8d1a2371d74692795ed438fef5c425f2978c80f0"
   }
@@ -86,14 +86,6 @@
  "secondary_descriptive": "d1_zeroshot and d3_zeroshot vs greedy and vs r2b (same statistics, no criteria); every arm by task, by scheduled disturbance kind, by cell; excluding tip; excluding deadline-fired disturbances; judge cost; Arbiter p50/p95 latency (loop action delay fixed at 4 steps for every arm); interim reads after every block, no stopping for results",
  "block_order": [
   [
-   "d3_r2b",
-   400
-  ],
-  [
-   "d1_zeroshot",
-   400
-  ],
-  [
    "d1_lora_b12",
    400
   ],
@@ -111,46 +103,10 @@
   ],
   [
    "d1_lora_b12",
-   560
-  ],
-  [
-   "d1_zeroshot",
-   440
-  ],
-  [
-   "d1_zeroshot",
-   480
-  ],
-  [
-   "d1_zeroshot",
-   520
-  ],
-  [
-   "d1_zeroshot",
-   560
-  ],
-  [
-   "d3_zeroshot",
-   400
-  ],
-  [
-   "d3_zeroshot",
-   440
-  ],
-  [
-   "d3_zeroshot",
-   480
-  ],
-  [
-   "d3_zeroshot",
-   520
-  ],
-  [
-   "d3_zeroshot",
    560
   ]
  ],
- "block_order_note": "REVISED 2026-12-04T03:53Z, before any test block ran (plumbing on validation only): r2b replication, one d1_zeroshot block while the b12 adapter finishes, then the PRIMARY arm d1_lora_b12 (five blocks), then the rest of d1_zeroshot, then d3_zeroshot last. Reason: the validation plumbing run showed d3_zeroshot takes about 2.2 s per loop step (per-question prompts) with 0 successes, so its blocks would take about 100 min each and would delay the primary arm past the deadline. Only the order changed; arms, seeds, criteria and settings are unchanged. If the queue reaches d1_lora_b12 before its adapter is on the box it stops there (no block directory is made) and is restarted after the addendum.",
+ "block_order_note": "revision 2 (2026-12-04T08:20Z): only the five d1_lora_b12 blocks. d1_zeroshot, d3_zeroshot and the d3_r2b replication block are NOT run (user instruction 2026-12-04: only the main /200 for the fine-tuned d1-2B). Earlier notes: REVISED 2026-12-04T03:53Z, before any test block ran (plumbing on validation only): r2b replication, one d1_zeroshot block while the b12 adapter finishes, then the PRIMARY arm d1_lora_b12 (five blocks), then the rest of d1_zeroshot, then d3_zeroshot last. Reason: the validation plumbing run showed d3_zeroshot takes about 2.2 s per loop step (per-question prompts) with 0 successes, so its blocks would take about 100 min each and would delay the primary arm past the deadline. Only the order changed; arms, seeds, criteria and settings are unchanged. If the queue reaches d1_lora_b12 before its adapter is on the box it stops there (no block directory is made) and is restarted after the addendum.",
  "infrastructure_rule": "a block that crashes or ends incomplete (box stop, API outage, server death) is renamed ARM_offOFF_FAILED1 (never overwritten or deleted) and rerun whole once on the same seeds; a second failure (_FAILED2) stops the test; every rerun reported. Applied per arm-block (arms run separately).",
  "api_spend": "round two: judge $2.14 per 200 Arbiter episodes; estimate 16 blocks + 4 plumb runs ~ $8; ledger total recorded at FINAL",
  "caveats": [
@@ -168,7 +124,8 @@
   "boss_note": "Known before FINAL: d1_zeroshot scored 0/26 on validation with the mock planner because its goal_reached never crosses 0.8. The arm still runs as declared (shipped readout, round-two Switcher, no tuning); a near-zero result is reported as such. Any threshold-calibrated zero-shot variant would be a separate, validation-tuned arm and is not part of this test."
  },
  "addenda": [
-  "2026-12-04T03:53Z (boss): block_order revised before any test block; see block_order_note. Plumbing on validation (12 episodes, Sonnet judge): d3_r2b 8/12, d1_zeroshot 0/12, d3_zeroshot still running at the time (0 successes at step 600)."
+  "2026-12-04T03:53Z (boss): block_order revised before any test block; see block_order_note. Plumbing on validation (12 episodes, Sonnet judge): d3_r2b 8/12, d1_zeroshot 0/12, d3_zeroshot still running at the time (0 successes at step 600).",
+  "2026-12-04T08:20Z (boss), before any test block. (1) SCOPE: the user asked for one result only, the fine-tuned d1-2B on the 200 test episodes; the zero-shot arms and the r2b replication block are dropped, so there is no same-machine replication of r2b: P2 and the comparison with greedy rest on the round-two numbers from another machine/driver/tree (caveat stands, now untested). (2) MODEL: the arm is still the b12 FINAL adapter, as fixed in advance in revision 1 (md5 839eb7285129e311dcd86eff448e5205, temperatures 78ab188f70f4a19507fb7615c8b62261; 2 epochs, 22,450 rows, no DAgger rows). Between revision 1 and now a VALIDATION-ONLY sweep was run (keyless closed loop, 26 val episodes seeds 1000000..1000025, mock planner; and offline on the 1,232 val rows): b1 plain 11/26, b1 ctx 8/26, b1 lr2e4 16/26, b1 r32proj 17/26, plain b12 17/26 (boss-verified from the result file), plain b12 with the lack-of-progress trigger 19/26 (worker-reported); d3 r2b 23/26. Two b12 retrains built on ctx (ctx, ctx+rec2) were still training and are excluded: ctx lost closed loop on b1 and they could not be validated in time. The sweep did not change the pre-fixed choice, but the choice was CONFIRMED after seeing validation results, so it is no longer selection-free; no test episode informed it. (3) SWITCHER: unchanged from revision 1 and from round two, lack-of-progress trigger OFF, although validation showed 19 vs 17 of 26 with it on (within noise); kept off so the comparison with r2b 159/200 uses the same Switcher. (4) SERVING TREE: the test is run from /workspace/cove_v2 (branch d1 commit 31772957), the tree that served the 17/26 validation run (arbiter_code_md5 3d50c6b1...); the eval/runner files and d1_test.sh are identical to tree adfee09 (git diff empty) and code_md5_v2 is unchanged; pins from `d1_test.sh pins` in that tree at 08:15Z. Served eager (as in validation). (5) LATENCY (worker-reported, to be verified): on the test box alone, K=16, eager p95 90.8 ms (above the 80 ms gate), compiled p95 61.0 ms; on the training box earlier 41 ms p50 eager for b1. The loop's action delay is fixed at 4 steps for every arm, so latency does not enter the success count; it is reported separately. (6) No plumbing rerun for this arm with the Sonnet judge: the judge wiring was shown by the 03:xxZ plumbing runs with identical runner code; the arm's server wiring by the keyless validation run."
  ],
  "offline_validation_2026_12_04": "known before FINAL (validation rows only, 1,232 rows/24 episodes): top-1 d3 zero-shot .130, d1 zero-shot .167, d1 LoRA b1 final .346, d3 r2a .381, d3 r2b .448. The b12 adapter's validation numbers will exist before its test blocks; they select nothing (final adapter fixed above)."
 }
