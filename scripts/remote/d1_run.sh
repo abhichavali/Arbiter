@@ -173,7 +173,7 @@ stage_latency() {
   local other
   other="$(nvidia-smi --query-compute-apps=pid --format=csv,noheader | wc -l)"
   [ "${other}" = 0 ] || say "WARNING: ${other} other GPU process(es) running: latency is shared-GPU latency"
-  bench_one d1_zeroshot_eager --d1-calibration shipped || true
+  bench_one d1_zeroshot_eager --config "${ZCFG}" --d1-calibration shipped || true   # fused, as served
   if [ -s "${RUN_DIR}/final/adapter.safetensors" ]; then
     bench_one "d1_${V}_eager" --lora "${RUN_DIR}/final" || true
     bench_one "d1_${V}_compiled" --lora "${RUN_DIR}/final" --d1-compile || true   # merge LoRA + runtime compile

@@ -72,6 +72,26 @@ float32`, like d3's fp32 readout); zero-shot configs use the model dtype (`model
 With autograd on, LFM3's short conv takes the torch path (`depthwise` = F.conv1d); with autograd off the Triton
 kernel (`can_use_lfm3_conv` checks `not torch.is_grad_enabled()`). The parity check reports all four combinations.
 
+### Parity on real weights (box, 8 train-row prompts, `runs/d1/check/parity_breakdown.json`) [measured]
+
+max |P_ours - P_shipped| per cause (multiple-choice raw P(yes) / noul / plain choice):
+
+| comparison | bf16 | fp32 |
+|---|---|---|
+| shipped vs shipped, run to run | 0 / 0 / 0 | 0 / 0 / 0 |
+| shipped (fused projections) vs the runtime's own readout on the UNFUSED model | .0152 / .0230 / .0127 | 2.6e-6 / 2.0e-6 / 1.7e-6 |
+| runtime readout vs ours, same unfused model, head in model dtype | .0067 / .0117 / (*) | 3.5e-6 / 1.6e-6 / (*) |
+
+So the multiple-choice and noul differences are bf16 rounding of the unfused GEMMs (fp32 agrees to 3e-6), not
+logic. (*) The plain-choice gap (.08, also in fp32) was the check's fault: its reference asked the choice question
+ALONE, ours packs it with the 3 nouls, and under `set` attention the state reads every packed question, so the
+answers differ. The reference now sends the same 4-question request. Consequences:
+- zero-shot configs set `fuse_projections: true`: the runtime's own fused matmuls, i.e. `system_one`'s numbers;
+- `grad_check_d1` gates on that path (fused, model-dtype head, no grad) at tol 0.005: it should agree with
+  `system_one` to bf16 head rounding; anything larger is a logic error. The unfused training path is reported, not
+  gated (its bf16 gap of up to ~.02 is numeric, shown by fp32; d3's parity was .0076).
+- the fine-tuned model is necessarily unfused (LoRA wraps the separate linears).
+
 ## 4. LoRA targets
 
 `.*language_model.*\.(q_proj|k_proj|v_proj|o_proj|in_proj|out_proj|w1|w2|w3)$`: every linear of the text backbone:
@@ -144,8 +164,7 @@ d3's 0.27-0.32 s/example at 704 tokens on a 4.5 B model: d1 at about 1,400 token
 1. That `aten._flash_attention_forward` (set attention varlen, sliding windows) runs and has a backward on the 5090
    (sm_120) under torch 2.9.1; `d1_bootstrap.sh` probes the forward. If it fails: `model.flash: off` (masked SDPA,
    same math, slower).
-2. Parity size on real weights in bf16 (ours unfused vs shipped fused projections; fp32 vs bf16 LM head; torch conv
-   vs Triton kernel). On the CPU stand-in (fp32, same weights) it is 2.6e-7.
+2. (measured since, see the parity table in section 3)
 3. LoRA grads through the vision-language forward with gradient checkpointing (verified only on the text-only stand-in).
 4. Image token count per 256 px frame (64 expected) and the processor's markup tokens.
 5. Throughput, VRAM, latency (the gate is p95 <= 80 ms; prompts are about twice d3's length).

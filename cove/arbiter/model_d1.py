@@ -364,7 +364,7 @@ class D1Adapter(_module_base()):
     def __init__(self, backbone, tokenizer, rt: D1Runtime | None = None, calibration=None, q_mode: QMode = "sigmoid",
                  readout: str = "multiple", calibration_mode: str = "raw", readout_dtype: str = "float32",
                  option_list: str = "names", include_done_when: bool = True, set_size: int | None = None,
-                 flash: str = "auto", revision: str | None = None):
+                 flash: str = "auto", revision: str | None = None, fuse_projections: bool = False):
         super().__init__()
         torch = _torch()
         if calibration_mode not in CALIBRATIONS:
@@ -380,6 +380,12 @@ class D1Adapter(_module_base()):
         self.runtime_calibration = calibration
         self.shipped = ShippedCalibration.from_runtime(calibration)
         self.engine = make_engine(self.rt, backbone, tokenizer, calibration, set_size, revision)
+        # zero-shot: the runtime's fused projections, exactly as `system_one` serves (no LoRA possible afterwards).
+        # Unfused bf16 differs from fused bf16 by up to ~0.02 in P(yes) (rounding of the different GEMMs; 2.6e-6 in
+        # fp32): see docs/D1_NOTES.md, parity.
+        self.fused = bool(fuse_projections)
+        if self.fused:
+            backbone.fuse_projections()
         self.encoder = D1Encoder(self.rt, self.engine, readout, option_list, include_done_when)
         self.q_mode: QMode = q_mode
         self.calibration_mode = calibration_mode
@@ -389,7 +395,7 @@ class D1Adapter(_module_base()):
         self.choice_affine.requires_grad_(q_mode != "softmax")
         self.meta: dict[str, Any] = {"readout": readout, "option_list": option_list, "readout_dtype": readout_dtype,
                                      "include_done_when": include_done_when, "set_size": self.engine.set_size,
-                                     "attention": self.engine.attention}
+                                     "attention": self.engine.attention, "fused_projections": self.fused}
 
     # ---- head interface ----
     def encode(self, prompts: Sequence[ArbiterPrompt]) -> D1Batch:
@@ -508,6 +514,8 @@ class D1Adapter(_module_base()):
                  target_modules: str | Sequence[str] = D1_LORA_TARGETS):
         from peft import LoraConfig, inject_adapter_in_model
 
+        if self.fused:
+            raise RuntimeError("fused projections (zero-shot) cannot take LoRA: load with fuse_projections=False")
         cfg = LoraConfig(r=r, lora_alpha=alpha, lora_dropout=dropout, target_modules=target_modules, bias="none")
         for p in self.backbone.parameters():
             p.requires_grad_(False)
@@ -590,7 +598,7 @@ class D1Adapter(_module_base()):
                         device: str = "cuda:0", q_mode: QMode | None = None, readout: str = "multiple",
                         calibration_mode: str = "raw", cache_dir: str | None = None, readout_dtype: str = "float32",
                         option_list: str = "names", include_done_when: bool = True, set_size: int | None = None,
-                        flash: str = "auto", compile: bool = False) -> "D1Adapter":
+                        flash: str = "auto", compile: bool = False, fuse_projections: bool = False) -> "D1Adapter":
         """REMOTE ONLY (RTX 5090): downloads the checkpoint (code + weights) at ``revision``."""
         torch = _torch()
         from transformers import AutoModel, AutoTokenizer
@@ -606,7 +614,8 @@ class D1Adapter(_module_base()):
             q_mode = "softmax" if readout == "softmax" else "sigmoid"
         m = cls(backbone, tok, rt, calibration=cal, q_mode=q_mode, readout=readout,
                 calibration_mode=calibration_mode, readout_dtype=readout_dtype, option_list=option_list,
-                include_done_when=include_done_when, set_size=set_size, flash=flash, revision=revision)
+                include_done_when=include_done_when, set_size=set_size, flash=flash, revision=revision,
+                fuse_projections=fuse_projections and lora_dir is None)
         m.repo, m.revision = repo, revision
         if lora_dir is not None:
             m.load_lora(lora_dir)
@@ -629,7 +638,8 @@ def d1_from_config(cfg: dict, lora_dir: str | None = None, **over) -> D1Adapter:
         readout=readout, calibration_mode=m.get("calibration", "raw"), cache_dir=m.get("cache_dir"),
         readout_dtype=m.get("readout_dtype", "float32"), option_list=m.get("option_list", "names"),
         include_done_when=bool(cfg.get("prompt", {}).get("include_done_when", True)), set_size=m.get("set_size"),
-        flash=m.get("flash", "auto"), compile=bool(m.get("compile", False)))
+        flash=m.get("flash", "auto"), compile=bool(m.get("compile", False)),
+        fuse_projections=bool(m.get("fuse_projections", False)) and lora_dir is None)
 
 
 # ==========================================================================
@@ -650,7 +660,7 @@ def load_runtime_package(src_dir: str | Path, name: str = "d1src") -> str:
 def tiny_d1_adapter(src_dir: str | Path, tokenizer_dir: str | Path, seed: int = 0, q_mode: QMode = "sigmoid",
                     readout: str = "multiple", calibration_mode: str = "raw", hidden: int = 32,
                     layer_types: Sequence[str] = ("conv", "full_attention", "conv", "sliding_attention"),
-                    option_list: str = "names") -> D1Adapter:
+                    option_list: str = "names", fuse_projections: bool = False) -> D1Adapter:
     """A randomly initialised 4-layer LFM3 TEXT model wrapped by the checkpoint's own System One classes, for CPU
     tests of the prompt layout, the readout, parity with ``system_one`` and gradient flow. Text-only (no vision
     tower): prompts must carry no images."""
@@ -687,4 +697,4 @@ def tiny_d1_adapter(src_dir: str | Path, tokenizer_dir: str | Path, seed: int = 
     calp = Path(src_dir) / "calibration.json"
     cal = rt.calibration.Calibration.load(calp) if calp.exists() else None
     return D1Adapter(backbone, tok, rt, calibration=cal, q_mode=q_mode, readout=readout,
-                     calibration_mode=calibration_mode, option_list=option_list)
+                     calibration_mode=calibration_mode, option_list=option_list, fuse_projections=fuse_projections)

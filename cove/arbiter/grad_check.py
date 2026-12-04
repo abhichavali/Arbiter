@@ -70,7 +70,8 @@ def run(model, ds: LabeledDataset, steps: int = 20, lr: float = 1e-3, ratio: flo
     model.train()
     per_q = {}
     batch = model.encode(prompts[:2])
-    sub = type(tgt)(q=tgt.q[:2], mask=tgt.mask[:2], yesno=tgt.yesno[:2],
+    k2 = max(p.K for p in prompts[:2])  # heads pad to the batch's own max K (collate_targets does the same)
+    sub = type(tgt)(q=tgt.q[:2, :k2], mask=tgt.mask[:2, :k2], yesno=tgt.yesno[:2],
                     yesno_valid=None if tgt.yesno_valid is None else torch.ones_like(tgt.yesno_valid[:2]))
     for qname in QUESTIONS:
         t_q = time.time()

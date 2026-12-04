@@ -168,6 +168,7 @@ TINY_TARGETS = r".*\.(q_proj|k_proj|v_proj|o_proj|in_proj|out_proj|w1|w2|w3)$"
 
 def _tiny(**kw):
     pytest.importorskip("torch")
+    pytest.importorskip("packaging")
     pytest.importorskip("peft")
     from cove.arbiter.model_d1 import tiny_d1_adapter
 
@@ -325,3 +326,78 @@ def test_offline_eval_d3_path_and_compare(synth, tmp_path, monkeypatch):
     with pytest.raises(SystemExit):
         main(["run", "--config", str(cfg), "--val", str(synth / "train.jsonl"), "--name", "x", "--out",
               str(tmp_path / "x.json")])
+
+
+def _mixed_k(src: Path, dst: Path) -> Path:
+    """The synthetic rows with K = 6, 3, 5, 4, ... (real round-two rows have K 4..16 in one file)."""
+    lines = [json.loads(line) for line in src.read_text().splitlines() if line.strip()]
+    for i, d in enumerate(lines):
+        d["frames_path"] = str((src.parent / d["frames_path"]).resolve())
+        k = [6, 3, 5, 4][i % 4]
+        keep = list(range(k - 2)) + [len(d["options"]) - 2, len(d["options"]) - 1]  # keep retreat + escalate
+        d["options"] = [d["options"][j] for j in keep]
+        d["q_hat"] = [d["q_hat"][j] for j in keep]
+        if d.get("current_option_id") not in {o["id"] for o in d["options"]}:
+            d["current_option_id"], d["on_track"] = None, None
+    dst.write_text("\n".join(json.dumps(d) for d in lines) + "\n")
+    return dst
+
+
+def test_grad_check_mixed_k_d3_standin(synth, tmp_path):
+    """grad_check.run on rows whose K differs from the file's max K (the d1 real-weight crash: head K=9 vs targets
+    padded to 16). Heads pad to their own batch's max K; the check must slice targets the same way."""
+    pytest.importorskip("torch")
+    pytest.importorskip("peft")
+    from cove.arbiter.grad_check import run
+    from cove.arbiter.model import tiny_qwen_adapter
+
+    ds = LabeledDataset(_mixed_k(synth / "train.jsonl", tmp_path / "m.jsonl"), PromptConfig(n_frames=1, image_hw=(32, 32)))
+    assert {len(ex.options) for ex, _ in ds.items} == {3, 4, 5, 6}
+    m = tiny_qwen_adapter(readout_mode="packed", image_hw=(32, 32)).add_lora(r=4, alpha=8, dropout=0.0)
+    ds.items = ds.items[1:]  # first two rows K=3, 5 while the file's max K is 6
+    rep = run(m, ds, steps=2, lr=1e-3, ratio=10.0)
+    assert rep["checks"]["grad_flow_per_question"]
+
+
+@needs_src
+def test_tiny_grad_check_and_train_mixed_k(synth, tmp_path):
+    import torch
+
+    from cove.arbiter.grad_check import run
+    from cove.arbiter.losses import brier_loss
+    from cove.arbiter.train_lora import train
+
+    path = _mixed_k(synth / "train.jsonl", tmp_path / "m.jsonl")
+    ds = LabeledDataset(path, PromptConfig(n_frames=0))
+    ds.items = ds.items[1:]
+    m = _tiny()
+    m.add_lora(r=4, alpha=8, dropout=0.0, target_modules=TINY_TARGETS)
+    rep = run(m, ds, steps=2, lr=1e-2, ratio=10.0)
+    assert rep["checks"]["grad_flow_per_question"]
+    # train-time batches: batch 2, random subsets -> the head's K equals the collated targets' K every step
+    rng = np.random.default_rng(0)
+    for prompts, tgt in ds.batches(2, rng, shuffle=True, augment=True):
+        h = m(m.encode(prompts))
+        assert h.choice_logits.shape == tgt.q.shape == h.choice_mask.shape
+        assert torch.equal(h.choice_mask.cpu(), tgt.mask)
+        brier_loss(h, tgt, "sigmoid").total.backward()
+    args = argparse.Namespace(train=str(path), val=str(synth / "val.jsonl"), out=str(tmp_path / "r"),
+                              ledger=str(tmp_path / "l.jsonl"), smoke=False, max_steps=None, tiny=False, tiny_qwen=False)
+    cfg = {"prompt": {"n_frames": 0, "subset_min": 2, "subset_max": 6},
+           "train": {"lr": 1e-2, "batch_size": 2, "grad_accum": 1, "max_steps": 3, "eval_every": 100,
+                     "gradient_checkpointing": False, "est_sec_per_example": 0.001}}
+    assert train(cfg, {"gpu": {"max_hours_per_run": 1}}, args, model=m)["steps"] == 3
+
+
+@needs_src
+def test_tiny_fused_zero_shot_matches_and_refuses_lora(synth):
+    import torch
+
+    f = _tiny(fuse_projections=True)
+    u = _tiny()
+    prompts = _prompts(synth, 3)
+    with torch.no_grad():
+        a, b = f(f.encode(prompts)), u(u.encode(prompts))
+    assert torch.allclose(a.choice_logits, b.choice_logits, atol=1e-5)
+    with pytest.raises(RuntimeError):
+        f.add_lora(target_modules=TINY_TARGETS)

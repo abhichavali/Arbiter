@@ -84,8 +84,10 @@ def shipped_answers(engine, prompts, option_list: str, include_done_when: bool) 
         full = engine.system_one(state, qs, media)
         ans = full["answers"]
         raw = engine.probabilities(state, list(qs.values()), media)
+        # the SAME 4-question request our softmax readout sends: under `set` attention the state reads every
+        # packed question, so a choice asked alone answers differently (0.08 on real weights, fp32)
         s_state, s_qs, _ = d1_request(p, "softmax", option_list, include_done_when)
-        soft = engine.system_one(s_state, {"choice": s_qs["choice"]}, media)["answers"]["choice"]
+        soft = engine.system_one(s_state, s_qs, media)["answers"]["choice"]
         out.append({"multiple_raw": np.asarray(raw[0], np.float64),
                     "multiple_shipped": np.asarray(list(ans["choice"]["probabilities"].values()), np.float64),
                     "noul": np.asarray([ans[k]["noul"] for k in ("on_track", "goal_reached", "no_option")]),
@@ -123,7 +125,8 @@ def main(argv=None):
     ap.add_argument("--steps", type=int, default=20)
     ap.add_argument("--lr", type=float, default=None)
     ap.add_argument("--ratio", type=float, default=0.5)
-    ap.add_argument("--parity-tol", type=float, default=0.02)
+    ap.add_argument("--parity-tol", type=float, default=0.005,
+                    help="gate on the zero-shot path (fused projections, model-dtype head) vs system_one")
     ap.add_argument("--skip-reference", action="store_true", help="no second model copy (no runtime parity)")
     ap.add_argument("--out", default=None)
     args = ap.parse_args(argv)
@@ -136,28 +139,43 @@ def main(argv=None):
     cfg = yaml.safe_load(Path(args.config).read_text()) if Path(args.config).exists() else {}
     report: dict = {"config": args.config, "checks": {}}
     t0 = time.time()
+    def load(fuse: bool):
+        if args.tiny:
+            return tiny_d1_adapter(*args.tiny, calibration_mode="raw", fuse_projections=fuse)
+        return d1_from_config(cfg, calibration="raw", readout="multiple", q_mode="sigmoid", compile=False,
+                              fuse_projections=fuse)
+
     if args.tiny:
-        model = tiny_d1_adapter(*args.tiny, calibration_mode="raw")
         pcfg = PromptConfig(n_frames=0, proprio=False)
         targets, lr, amp, r = r".*\.(q_proj|k_proj|v_proj|o_proj|in_proj|out_proj|w1|w2|w3)$", args.lr or 1e-2, False, 8
     else:
-        model = d1_from_config(cfg, calibration="raw", readout="multiple", q_mode="sigmoid", compile=False)
         pcfg = prompt_config(cfg)
         lcfg = cfg.get("lora", {})
         targets, lr, amp, r = lcfg.get("target_modules", D1_LORA_TARGETS), args.lr or 2e-4, True, lcfg.get("r", 16)
+    # 1. zero-shot path: fused projections (as served), head in the model dtype -> the parity GATE
+    fused = load(True)
+    prompts = parity_prompts(args, pcfg, args.n_parity)
+    reads = {("fused", "model", False): (None, None)}
+    fused.readout_dtype = "model"
+    reads[("fused", "model", False)] = (our_reads(fused, prompts, "multiple", False),
+                                        our_reads(fused, prompts, "softmax", False))
+    del fused
+    gc.collect()
+    torch.cuda.empty_cache() if torch.cuda.is_available() else None
+    # 2. training path: unfused (LoRA), reported per head dtype and autograd on/off (not gated: bf16 numerics)
+    model = load(False)
     report["load_seconds"] = time.time() - t0
     report["model"] = {"meta": model.meta, "attention": model.engine.attention, "set_size": model.engine.set_size,
                        "shipped_temperature": model.shipped.temperature,
                        "multiple_table_knots": len(model.shipped.multiple_table or [])}
 
-    prompts = parity_prompts(args, pcfg, args.n_parity)
     report["parity_prompts"] = [{"K": p.K, "n_images": len(p.images),
                                  "n_tokens": model.encode([p]).n_tokens} for p in prompts]
-    reads = {}
     for dtype in ("float32", "model"):
         model.readout_dtype = dtype
         for grad in (False, True):
-            reads[(dtype, grad)] = (our_reads(model, prompts, "multiple", grad), our_reads(model, prompts, "softmax", grad))
+            reads[("unfused", dtype, grad)] = (our_reads(model, prompts, "multiple", grad),
+                                               our_reads(model, prompts, "softmax", grad))
     model.readout_dtype = model.meta["readout_dtype"]
     if not args.skip_reference:
         t1 = time.time()
@@ -177,12 +195,13 @@ def main(argv=None):
                 gc.collect()
                 torch.cuda.empty_cache()
         report["reference_seconds"] = time.time() - t1
-        report["runtime_parity"] = {f"{dtype}_{'grad' if grad else 'nograd'}": compare(model, m, s, ref,
-                                                                                      args.parity_tol)
-                                    for (dtype, grad), (m, s) in reads.items()}
-        # the gate: what we train and serve with (fp32 readout); grad path reported alongside
-        main_key = f"{model.meta['readout_dtype']}_nograd"
-        report["checks"]["runtime_parity"] = report["runtime_parity"][main_key]["ok"]
+        report["runtime_parity"] = {f"{fz}_{dtype}_{'grad' if grad else 'nograd'}": compare(model, m, s, ref,
+                                                                                           args.parity_tol)
+                                    for (fz, dtype, grad), (m, s) in reads.items()}
+        # gate: the zero-shot path must reproduce system_one. The unfused training path differs only by bf16
+        # rounding of the unfused GEMMs (fp32: 2.6e-6, docs/D1_NOTES.md) and is reported, not gated.
+        report["runtime_parity_gate"] = {"key": "fused_model_nograd", "tol": args.parity_tol}
+        report["checks"]["runtime_parity"] = report["runtime_parity"]["fused_model_nograd"]["ok"]
         print(json.dumps({k: {"max": v["max_abs_err"], "per": v["per_readout_max"]}
                           for k, v in report["runtime_parity"].items()}, indent=1), flush=True)
 

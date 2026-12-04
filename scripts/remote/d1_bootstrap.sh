@@ -33,6 +33,13 @@ say() { printf '\n\033[1;36m[d1_bootstrap]\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m[d1_bootstrap ERROR]\033[0m %s\n' "$*"; exit 1; }
 
 command -v nvidia-smi >/dev/null || die "nvidia-smi not found: run this on the GPU box only"
+# Triton (the LFM3 conv kernel, torch.compile) builds a C helper at first use and needs Python.h
+if command -v apt-get >/dev/null && ! dpkg -s python3.12-dev >/dev/null 2>&1; then
+  SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
+  say "apt install python3.12-dev (Python.h for Triton)"
+  ${SUDO} apt-get update -qq && DEBIAN_FRONTEND=noninteractive ${SUDO} apt-get install -y -qq python3.12-dev \
+    || die "python3.12-dev install failed: Triton kernels will not build"
+fi
 say "GPU: $(nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader | head -n1)"
 export HF_HOME="${HF_HOME:-${PERSIST}/.cache/huggingface}"
 export PIP_CACHE_DIR="${PERSIST}/.cache/pip" UV_CACHE_DIR="${PERSIST}/.cache/uv"
