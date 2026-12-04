@@ -78,7 +78,31 @@ in_proj_z, out_proj (18 layers), MLP gate/up/down (24 layers) = 6x4 + 18x3 + 24x
 
 ## 6. Parity, check, results
 
-(filled from box 1 results below)
+### Parity on real weights (variant A, 8 train-row prompts, `runs/glide/check/grad_check_vis_run1_gate_dedup.json`) [measured]
+
+Ours vs the vendor's `Glide.decide` on the same loaded weights (the adapter wraps the vendor object), max |P_ours -
+P_vendor| over the choice probabilities and the three nouls; top-1 agreement 1.0 everywhere:
+
+| our path | choice | noul |
+|---|---|---|
+| bf16 readout, frames per question prompt (= every config), autograd off or on | 1.1e-16 | 5.6e-17 |
+| fp32 readout, frames per question prompt (training path) | .0077 | .0033 |
+| bf16 readout, each distinct frame once per batch (dedup) | .028 | .034 |
+| fp32 readout, dedup | .029 | .035 |
+
+- Token counts per state (4 prompts, 2 x 64 image tokens each): 2,089-3,206, identical to the vendor's
+  `usage.input_tokens` on all 8 prompts.
+- Dedup is exact on the tiny fp32 CPU model (tests), so it is not a logic error. On the real weights the bf16 vision
+  tower at a different batch shape moves P by up to .034, so dedup is off everywhere. The first check run gated on
+  the dedup path and so reported `passed: false` (`..._run1_gate_dedup.json`); the gate is now the configs' path.
+- Gradients reach the LoRA from each of the 4 questions (150 LoRA modules, 15,630,336 params at r16). Overfit: 8 rows,
+  20 AdamW steps, Brier .736 -> .0083 (ratio .011). Peak VRAM 17.0 GB in the check (8-row overfit batch).
+
+### Cost [measured]
+
+- b1 smoke (5 steps x 8 examples) with three other processes on the GPU (two d1 trainings + the GLiDE zero-shot):
+  9.97 s/example, peak 7.1 GB. GLiDE got roughly 15-30% of the SMs (`nvidia-smi pmon`), so this is not the
+  unshared speed. d1 measured 0.18 s/example (packed, ~1,400 tokens per state); GLiDE has ~2x the tokens per state.
 
 ## 7. Commands
 

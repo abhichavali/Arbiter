@@ -83,8 +83,9 @@ def test_configs_parse_and_differ_only_where_intended():
         assert cfg["lora"]["target_modules"] == GLIDE_LORA_TARGETS
         for sec in ("loss_weights", "calibration", "switching", "gates"):
             assert cfg[sec] == d1[sec], (name, sec)
-        same = {k: v for k, v in cfg["train"].items() if not k.startswith("est_sec")}
-        assert same == {k: v for k, v in d1["train"].items() if not k.startswith("est_sec")}, name
+        budget = ("max_steps", "eval_every") if name.endswith("_budget") else ()  # the budget-limited b1 run
+        same = {k: v for k, v in cfg["train"].items() if not k.startswith("est_sec") and k not in budget}
+        assert same == {k: v for k, v in d1["train"].items() if not k.startswith("est_sec") and k not in budget}, name
     assert c["arbiter_glide_zeroshot"]["model"]["q_mode"] == "softmax"
     assert c["arbiter_glide_b12"]["model"]["q_mode"] == "sigmoid"
 

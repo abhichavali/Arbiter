@@ -34,6 +34,7 @@ TR_B12="${DATA}/r2_b12/labels/k1_proprio/train.jsonl"
 SUF=""; [ "${VAR}" = text ] && SUF="_text"
 CFG="configs/glide/arbiter_glide_${V}${SUF}.yaml"
 [ "${VAR}" = text ] && [ "${V}" = b1 ] && CFG="configs/glide/arbiter_glide_b12_text.yaml"  # same settings, data via --train
+CFG="${GLIDE_CFG:-${CFG}}"   # override (e.g. the budget-limited b1 run)
 ZCFG_VIS="configs/glide/arbiter_glide_zeroshot.yaml"
 ZCFG_TEXT="configs/glide/arbiter_glide_zeroshot_text.yaml"
 RUN_DIR="${GLIDE_RUN_DIR:-${GOUT}/lora_r16_${V}${SUF}${MAX_STEPS:+_s${MAX_STEPS}}}"
