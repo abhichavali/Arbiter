@@ -179,11 +179,14 @@ def main(argv=None):
     ap.add_argument("--no-done-when", action="store_true")
     ap.add_argument("--out", default=None)
     ap.add_argument("--proprio", action="store_true", help="add a representative Robot line (v4b prompts)")
-    ap.add_argument("--kind", default="d3", choices=["d3", "d1"], help="d1 = LiquidAI d1-2B (cove/arbiter/model_d1.py)")
+    ap.add_argument("--kind", default="d3", choices=["d3", "d1", "glide"],
+                    help="d1 = LiquidAI d1-2B (cove/arbiter/model_d1.py); glide = fastino GLiDE-2B (model_glide.py)")
     ap.add_argument("--config", default=None, help="d1: arbiter yaml (model.* settings); --model/--revision override")
     ap.add_argument("--d1-compile", action="store_true", help="d1: merge LoRA, then the runtime's torch.compile")
     ap.add_argument("--d1-calibration", default="raw", choices=["raw", "shipped"])
     ap.add_argument("--tiny-d1", nargs=2, metavar=("SRC_DIR", "TOKENIZER_DIR"), default=None, help=argparse.SUPPRESS)
+    ap.add_argument("--glide-merge", action="store_true", help="glide: merge the LoRA into the base weights")
+    ap.add_argument("--tiny-glide", default=None, metavar="SRC_DIR", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
 
     from .model import VLMArbiter
@@ -220,6 +223,22 @@ def main(argv=None):
                                        compile=args.d1_compile, **over)
         elif args.kind == "d1":
             pass  # one layout (packed); the same model for every --readout-modes entry
+        elif args.kind == "glide" and model is None:
+            if args.tiny_glide:
+                from .model_glide import tiny_glide_adapter
+
+                model = tiny_glide_adapter(args.tiny_glide)
+            else:
+                import yaml
+
+                from .model_glide import glide_from_config
+
+                cfg = yaml.safe_load(open(args.config).read()) if args.config else {"model": {"kind": "glide"}}
+                model = glide_from_config(cfg, lora_dir=args.lora, calibration="raw")
+                if args.lora and args.glide_merge:
+                    model.merge_lora()
+        elif args.kind == "glide":
+            pass  # one layout (per question); the same model for every --readout-modes entry
         elif model is None:
             from .model import D3MiniAdapter
 
@@ -257,6 +276,9 @@ def main(argv=None):
                "passing_configs": [r for r in all_rows if r["gate_ok"]]}
     if args.kind == "d1":
         summary.update(kind="d1", d1_compile=args.d1_compile, lora=args.lora, d1_meta=getattr(model, "meta", None))
+    if args.kind == "glide":
+        summary.update(kind="glide", glide_merge=args.glide_merge, lora=args.lora,
+                       glide_meta=getattr(model, "meta", None))
     if args.proprio:
         summary["proprio"] = True
     try:

@@ -113,8 +113,14 @@ def build_model(cfg: dict, args) -> Any:
         if cfg.get("aux", {}).get("targets"):
             raise ValueError("model.kind d1 has no aux readout")
         model = d1_from_config(cfg)
+    elif m.get("kind", "d3") == "glide":  # fastino GLiDE-2B (cove/arbiter/model_glide.py); LoRA targets from lora:
+        from .model_glide import glide_from_config
+
+        if cfg.get("aux", {}).get("targets"):
+            raise ValueError("model.kind glide has no aux readout")
+        model = glide_from_config(cfg)
     elif m.get("kind", "d3") != "d3":
-        raise ValueError(f"unknown model.kind {m.get('kind')!r} (d3 | d1)")
+        raise ValueError(f"unknown model.kind {m.get('kind')!r} (d3 | d1 | glide)")
     else:
         from .model import D3MiniAdapter
 

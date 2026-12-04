@@ -5,6 +5,8 @@ Kinds
 - ``arbiter``          learned VLMArbiter (``remote: host:port`` -> served by cove.eval.arbiter_server). ``model``: d3_lora | zero_shot_d3 | cnn | siglip | tiny
                        | d1_lora | zero_shot_d1 (LiquidAI d1-2B, cove/arbiter/model_d1.py; the arbiter yaml needs
                        ``model.kind: d1``, e.g. configs/d1/arbiter_d1_b1.yaml / arbiter_d1_zeroshot.yaml).
+                       | glide_lora | zero_shot_glide (fastino GLiDE-2B, cove/arbiter/model_glide.py;
+                       ``model.kind: glide``, configs/glide/*.yaml).
                        On ``backend=mock`` every model is replaced by a TinyArbiter stand-in
                        (loaded from ``checkpoint`` if given) and labeled ``standin`` - d3-mini /
                        SigLIP are never downloaded locally (AGENTS.md).
@@ -32,7 +34,8 @@ from .baselines import (GreedyForesightArbiter, OracleSwitchingArbiter, RandomAr
 from .foresight import Foresight, ForesightConfig
 from .loop import MethodRuntime, mock_planner_factory
 
-REMOTE_ONLY_MODELS = ("d3_lora", "zero_shot_d3", "siglip", "d1_lora", "zero_shot_d1")
+REMOTE_ONLY_MODELS = ("d3_lora", "zero_shot_d3", "siglip", "d1_lora", "zero_shot_d1", "glide_lora",
+                      "zero_shot_glide")
 
 
 @dataclass
@@ -175,6 +178,23 @@ def build_vlm_arbiter(model: str, spec: dict[str, Any], bc: BuildContext) -> tup
         m = d1_from_config(acfg, calibration=mc.get("calibration", "shipped"))
         return (VLMArbiter(m, pcfg, None, name=spec.get("name", "zero_shot_d1"), cpu_threads=threads, fast=False),
                 {"trained": False, "base": "d1", "readout": m.meta["readout"]})
+    if model in ("glide_lora", "zero_shot_glide"):  # fastino GLiDE-2B (docs/GLIDE_NOTES.md); other paths unchanged
+        from cove.arbiter.model_glide import glide_from_config
+
+        acfg = bc.arbiter_cfg or {}
+        mc = acfg.get("model", {})
+        if mc.get("kind") != "glide":
+            raise ValueError(f"{model} needs an arbiter config with model.kind: glide (e.g. configs/glide/*.yaml)")
+        threads = mc.get("cpu_threads")
+        if model == "glide_lora":
+            if not ckpt:
+                raise ValueError("glide_lora needs a checkpoint (LoRA dir from train_lora --out .../final)")
+            m = glide_from_config(acfg, lora_dir=ckpt, calibration="raw")
+            return (VLMArbiter(m, pcfg, temps, name="cove_arbiter", cpu_threads=threads, fast=False),
+                    {"trained": True, "base": "glide", "vision": m.meta["vision"]})
+        m = glide_from_config(acfg, calibration=mc.get("calibration", "shipped"))
+        return (VLMArbiter(m, pcfg, None, name=spec.get("name", "zero_shot_glide"), cpu_threads=threads, fast=False),
+                {"trained": False, "base": "glide", "vision": m.meta["vision"]})
     if model == "zero_shot_d3":
         from cove.arbiter.baselines import zero_shot_d3_mini
 
@@ -259,7 +279,7 @@ def build_method(name: str, spec: dict[str, Any], bc: BuildContext, loop_cfg: An
     raise ValueError(f"unknown method kind {kind!r}")
 
 
-TRAINED_MODELS = ("d3_lora", "cnn", "siglip", "d1_lora")  # meaningless (and never reported) without trained weights
+TRAINED_MODELS = ("d3_lora", "cnn", "siglip", "d1_lora", "glide_lora")  # meaningless (and never reported) without trained weights
 
 
 def method_available(spec: dict[str, Any], backend: str) -> tuple[bool, str]:

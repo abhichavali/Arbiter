@@ -1,0 +1,98 @@
+# GLiDE-2B notes (fastino/GLiDE-2B as the Arbiter)
+
+Branch `d1`. Code: `cove/arbiter/model_glide.py` (`GlideAdapter`), `grad_check_glide.py`; additive switches
+`model.kind: glide` in `train_lora.py`, `offline_eval.py` (`--kind glide`), `bench_latency.py` (`--kind glide`),
+`cove/eval/methods.py` (`glide_lora`, `zero_shot_glide`); configs `configs/glide/`; remote scripts
+`scripts/remote/glide_bootstrap.sh`, `glide_graft_vision.py`, `glide_run.sh`; local source fetch
+`scripts/glide_fetch_src.sh`; CPU tests `tests/test_arbiter_glide.py`.
+
+Tags: [verified] = read in the checkpoint's files or run; [measured] = on box 1 (RTX 5090) with the real weights.
+
+## 1. The checkpoint
+
+| | |
+|---|---|
+| Repo / revision | `fastino/GLiDE-2B`, main = `742ba093a930f229c0e01622aa1c421dc9e2b70b` (2026-11-20), pinned [verified: Hub API] |
+| License | "Fastino Community License" (custom, over Apache-2.0 Qwen3.5-2B). Free use, copy, modify. Commercial *Production* use by entities above US$10M revenue needs a written agreement; commercial use must show "Built with Fastino GLiDE"; derivatives (a LoRA is one, sec. 6e) must carry the license and its sections 2-4. "Production does not include evaluation, testing, benchmarking, or research" (sec. 6b): our research use is allowed [verified: LICENSE] |
+| Params | 1.88 B; Qwen3.5-2B text backbone (24 layers: 18 Gated-DeltaNet linear attention + 6 full attention, hidden 2048, MLP 6144, vocab 248,320) + a 255-way decision readout (`readout.safetensors`, 0.52 M) [verified: config.json, README] |
+| Decision settings | decision_config.json: `attention_mode: noncausal_full_attention`, `pooling: last`, `prompt_format: quick-empty-think-medium-v1`, 255 codes `A`... with single-token ids, `temperature: 1.0`. No other calibration ships [verified] |
+| Vision | **none in the release**: 0 of 320 tensors are `model.visual.*`; README: "This model has no vision encoder; requests with images are rejected". config.json still carries Qwen3.5-2B's `vision_config` and `glide/model.py` builds a vision tower whenever `model.visual.*` tensors exist [verified] |
+| Software | requirements.txt pins torch 2.14 (CUDA 13), transformers 5.17.0, flash-linear-attention 0.5.2. venv_glide uses transformers 5.17.0 + fla 0.5.2 on the box's known-good torch 2.9.1 cu128 (the d3 venv's stack; the vendor's torch 2.14/CUDA 13 was not tried) |
+
+## 2. How GLiDE answers [verified from glide/prompt.py, model.py, images.py]
+
+- One forward pass PER QUESTION. Prompt: chat template user turn (no system turn; `reasoning_effort=medium`, thinking
+  on) `Context:\n<state>\n\nQuestion: <instructions>\n\nOptions:\n(A) key: description\n...\n\nThink it through
+  briefly, then answer with the option letter only.`, then `<|im_start|>assistant\n<think>\n\n</think>\n\nAnswer: (`.
+  Nothing is generated.
+- Full-attention layers attend over every non-pad token (non-causal); linear-attention layers keep their recurrence
+  (pads zeroed). Left padding; the last position's hidden state -> readout (255) -> softmax over the first n logits
+  / temperature.
+- `choice`: n = K, keys in the given order. `noul`: options ("true", criteria.true or "Yes"), ("false", ... "No");
+  `noul` = P(true). `score` not used.
+- Images: each image becomes `<|vision_start|><|image_pad|> x n<|vision_end|>`, all before the state text; resized
+  to multiples of 32 with pixels in [256^2, 1024^2], mean = std = 0.5, 16 px patches, 2x2 merge -> a 256x256 frame
+  is 64 tokens; mrope positions (text, t, h, w).
+
+## 3. Variants (labelled this way everywhere)
+
+- **A: "GLiDE-2B + grafted Qwen3.5-2B vision tower, not a vendor configuration".**
+  `scripts/remote/glide_graft_vision.py` builds `/workspace/models/glide2b_qwen35vis`: every GLiDE file (symlinks
+  into the HF cache, untouched) + `visual.safetensors` = the 297 `model.visual.*` tensors of
+  `Qwen/Qwen3.5-2B@15852e8c16360a2fea060d615a32b45270f8a8fc` (Apache-2.0), copied bit for bit, + an index that maps
+  them. Both vision_configs and the image/vision token ids are identical (checked by the script). The vendor's own
+  loader then builds the tower and its own `decide(images=...)` path runs. `graft_meta.json` records the sha256s
+  (visual 54a3506a..., GLiDE LM a8cbacde..., readout b001b7ed...). Zero-shot A is NOT a vendor zero-shot: GLiDE's
+  language model was trained without images, so it never saw these vision features in GLiDE training.
+- **B: "GLiDE-2B as released, no images".** Same directory with `vision=False` (the grafted tower is not loaded; the
+  LM and readout files are GLiDE's). `prompt.n_frames: 0`; the choice instructions drop the sentence about the
+  pictures. The state still has its `Frames: 0 instant(s)` line and the yes/no wording ("latest frames") is unchanged.
+
+## 4. Our mapping (ArbiterPrompt -> one GLiDE request = 4 prompts)
+
+| question | GLiDE type | our logit |
+|---|---|---|
+| choice | `choice`, criteria `{name: option card}` in presented order, instructions = d1's plain-choice text | readout logits[:K] (softmax = GLiDE's probabilities) |
+| on_track, goal_reached, no_option | `noul`, criteria true/false = our d3 texts ("Yes: "/"No: " stripped) | z_A - z_B (sigmoid = GLiDE's P(true)) |
+
+- State = the d1 state (State block, running option by name, proprio line, `Available options:` names). Names and
+  cards = the d1 mapping (`option_names`, `option_text`), so GLiDE, d1 and d3 see the same information.
+- The question dicts are exactly what `Glide.decide(questions=...)` takes; the prompt text comes from the vendor's
+  `Prompter`, images from its `image_inputs`, padding/masks/positions from its `left_pad`, `attention_masks`,
+  `position_ids`, `mrope_positions`, the network is its `_Network`. Ours: the forward glue (hidden state, readout in
+  fp32 for training), batching several states. Frames go through the frozen tower once per question prompt,
+  exactly as `Glide._logits` (`dedup_images: false` in every config; encoding each distinct frame once per batch is
+  exact in fp32 on the tiny model but moved P by up to .034 in bf16 on the real weights, see section 6).
+- Zero-shot: `q_mode: softmax` (native), `calibration: shipped` (temperature 1.0 = identity). Fine-tune: the d1/d3
+  recipe unchanged (`q_mode: sigmoid` + learnable affine on the choice logits, Brier on soft labels, weights
+  1/.5/1/.5, LoRA r16 alpha 32, lr 1e-4 cosine, warmup 20, batch 2 x accum 4, 2 epochs, temperature refit).
+- Cost: 4 sequences per state, each repeating the state (the choice prompt also has the K cards) and, in A, the 2 x
+  64 image tokens: GLiDE's native layout, not packed like d3/d1.
+
+## 5. LoRA targets
+
+`backbone\.layers\.\d+\.(self_attn|linear_attn|mlp)\.(q_proj|k_proj|v_proj|o_proj|in_proj_qkv|in_proj_z|out_proj|gate_proj|up_proj|down_proj)`
+= d3's recipe on the same Qwen3.5 architecture: full-attention q/k/v/o (6 layers), Gated-DeltaNet in_proj_qkv,
+in_proj_z, out_proj (18 layers), MLP gate/up/down (24 layers) = 6x4 + 18x3 + 24x3 = 150 modules. Not: in_proj_a/b
+(2048 -> 16), conv kernel, norms, embeddings, the 255-way readout, the vision tower (frozen, run without autograd).
+
+## 6. Parity, check, results
+
+(filled from box 1 results below)
+
+## 7. Commands
+
+Local: `scripts/glide_fetch_src.sh DIR; COVE_GLIDE_SRC=DIR python -m pytest tests/test_arbiter_glide.py`
+(source + tokenizer only, never weights). Push: `scripts/remote/sync.sh HOST PORT /workspace/cove_glide`.
+
+Box (tmux; tree `/workspace/cove_glide`, outputs `/workspace/runs/glide`, logs `/workspace/logs/glide`):
+
+```bash
+bash scripts/remote/glide_bootstrap.sh                 # venv_glide + model dir (graft)
+bash scripts/remote/glide_run.sh check zeroshot        # parity/grads (A and B), zero-shot val A and B + compare
+GLIDE_DATA=b12 bash scripts/remote/glide_run.sh train offline_eval latency          # variant A LoRA
+GLIDE_DATA=b12 GLIDE_VARIANT=text bash scripts/remote/glide_run.sh train offline_eval latency   # variant B LoRA
+```
+
+Every stage refuses to start with less than `MIN_FREE_MB` (9,000) MiB free on the GPU; `VAL` must not be a test
+file and `offline_eval` refuses rows outside the val split.

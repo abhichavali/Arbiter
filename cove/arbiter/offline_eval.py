@@ -195,6 +195,31 @@ def build(kind: str, cfg: dict, args):
                 return q, sc.yesno_probs(ls.yesno), {"temperature": sc.temperature,
                                                     "multiple_table": readout == "multiple"}
         return model, model.q_mode, shipped, info
+    if kind == "glide":  # fastino GLiDE-2B (cove/arbiter/model_glide.py, docs/GLIDE_NOTES.md)
+        from .model_glide import glide_from_config, tiny_glide_adapter
+
+        zero = not args.adapter
+        q_mode = m.get("q_mode") or ("softmax" if zero else "sigmoid")
+        if getattr(args, "tiny_glide", None):  # CPU tests: random tiny Qwen3.5 over the GLiDE source files
+            model = tiny_glide_adapter(args.tiny_glide, q_mode=q_mode, vision=bool(m.get("vision", True)))
+            model.repo, model.revision = "tiny", None
+            if args.adapter:
+                model.load_lora(args.adapter)
+        else:
+            model = glide_from_config(cfg, lora_dir=args.adapter, calibration="raw", q_mode=q_mode)
+        info = {"repo": model.repo, "revision": model.revision, "model_dir": getattr(model, "model_dir", None),
+                **model.meta}
+        shipped = None
+        if zero:
+            t = model.temperature
+
+            def shipped(ls):
+                if q_mode == "softmax":
+                    q = _softmax_rows(ls.choice / t, ls.mask)
+                else:
+                    q = np.where(ls.mask, 1.0 / (1.0 + np.exp(-ls.choice / t)), 0.0)
+                return q, 1.0 / (1.0 + np.exp(-ls.yesno / t)), {"temperature": t}
+        return model, model.q_mode, shipped, info
     if kind == "d3":
         from .model import D3MiniAdapter
 
@@ -214,7 +239,7 @@ def build(kind: str, cfg: dict, args):
             def shipped(ls):
                 return (*apply_temperatures(ls, {k: t0 for k in ("choice",) + YN}), {"temperature0": t0})
         return model, model.q_mode, shipped, info
-    raise ValueError(f"kind must be d1 or d3, not {kind!r}")
+    raise ValueError(f"kind must be d1, d3 or glide, not {kind!r}")
 
 
 def run(args) -> dict:
@@ -351,7 +376,7 @@ def main(argv=None):
     r.add_argument("--val", required=True)
     r.add_argument("--out", required=True)
     r.add_argument("--name", required=True)
-    r.add_argument("--kind", default=None, choices=["d1", "d3"], help="default: the config's model.kind (else d3)")
+    r.add_argument("--kind", default=None, choices=["d1", "d3", "glide"], help="default: the config's model.kind (else d3)")
     r.add_argument("--adapter", default=None, help="LoRA dir (final/ or best/); none = zero-shot")
     r.add_argument("--zero-shot", action="store_true", help="explicit: no adapter")
     r.add_argument("--readout", default=None, choices=["multiple", "softmax"], help="d1 only")
@@ -363,6 +388,7 @@ def main(argv=None):
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--images", default="normal", choices=["normal", "grey"], help="diagnostic: grey = frames -> 128")
     r.add_argument("--tiny-d1", nargs=2, metavar=("SRC_DIR", "TOKENIZER_DIR"), default=None, help=argparse.SUPPRESS)
+    r.add_argument("--tiny-glide", default=None, metavar="SRC_DIR", help=argparse.SUPPRESS)
     c = sub.add_parser("compare")
     c.add_argument("results", nargs="+")
     c.add_argument("--out", required=True)
