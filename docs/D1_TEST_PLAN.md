@@ -150,6 +150,33 @@ failure (`_FAILED2`) stops the test. Every rerun is reported. Arms run separatel
    was fitted to them.
 6. Zero-shot arms run under Switcher thresholds tuned for fine-tuned sigmoid q (d3_zeroshot's q is a softmax).
 
-## 10. Box state and keyless checks (eval box, vast 63981961)
+## 10. Box state and keyless checks (eval box, vast 63981961, 2026-12-04)
 
-Filled in by the test worker; see the report.
+- Box: `ssh -p 21066 root@98.142.241.120`, RTX 5090, driver 580.126.09, image isaac-lab 2.3.2 (Isaac Sim
+  5.1.0-rc.19), 96 cores, 188 GB RAM, 80 GB disk (34 GB used after setup).
+- Tree: d1 at adfee09, synced to `/workspace/cove` (REVISION written by hand: `sync.sh` exits under `set -e` on a
+  clean tree before it writes REVISION, because `[ -n "" ] && echo +dirty` returns 1). code_md5 d5a69f3f...,
+  code_md5_v2 2184933c... on the box.
+- Envs: Isaac env (Kit python 3.11, torch 2.7.0, anthropic 2.17.0, whose `Anthropic(...)` takes
+  `default_headers: Mapping[str, str] | None`); venv_arbiter (torch 2.9.1, transformers 5.17.0, fla 0.5.2);
+  venv_d1 (torch 2.9.1, transformers 5.19.0; `aten._flash_attention_forward` ok on sm_120). HF cache:
+  LiquidAI/d1-2B @ 8d1a2371, vllm-sr/d3-mini @ df99bf4c.
+- Uploaded: `/workspace/data/r2/manifest.json` only (disturbance_recovery reads no data; no frames, no labels) and
+  `/workspace/runs/arbiter/lora_r16_r2b/final` (adapter md5 baeb2f94..., checked on the box).
+- Isaac with cameras on this driver: `smoke_isaac.py --num_envs 8` exit 0 (no segfault; frames mean 157 / std
+  45; 67 camera frames/s; branching fidelity PASS; all disturbances ok; reset repro 0.0).
+  `pytest tests/test_isaac_remote.py -m gpu`: 13 passed, 1 xpassed.
+- Keyless closed loop (`d1_test.sh smoke ARM 26`: VAL seeds 1000000..1000025, MOCK planner, otherwise the test
+  settings, 13 envs; not a finding):
+  - d3_r2b: 23/26, 460 s for 26 episodes including Isaac start-up, Arbiter call p50 138 ms.
+  - d1_zeroshot: 0/26, every episode a 900-step timeout, 518 s, Arbiter call p50 79 ms. goal_reached stays at about
+    0.01-0.27 (threshold 0.8), so `done` never fires (0 vs r2b's 196). Finished options are restarted (1,511
+    starts vs 224) and the stage never advances. With the round-two Switcher (no tuning allowed here), expect
+    d1_zeroshot near 0 on the test.
+- Time estimate: mock-planner wall is about 15-20 s per episode including start-up. Round two's Arbiter arm
+  (sonnet_stage, sharing the GPU with greedy) took 1,291 s per 40 = 32 s per episode. Expect 15-25 min per
+  40-episode block with the judge, so about 1.5-2 h per 200-episode arm, and about 4.5-7 h for the 16 blocks,
+  i.e. about $3-4 of box time. Judge: about $0.43 per block (round two: $2.14 per 200).
+- Gates checked on the box without a key and without episodes: `test` without the API env refuses; without
+  `PREDECLARED_D1.json` it refuses; with a DRAFT status it refuses (throwaway `PERSIST_DIR` in /tmp, deleted);
+  a block not in `block_order` is refused; unfilled pins are refused. `plumb`, `test` and `queue` never ran.
