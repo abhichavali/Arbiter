@@ -234,6 +234,13 @@ def run(args) -> dict:
         raise SystemExit("[offline_eval] refusing: rows outside the val split in " + str(args.val))
     if args.limit:
         ds.items = ds.items[: args.limit]
+    if args.images != "normal":  # diagnostic only: does the model use the frames? (text, options, labels unchanged)
+        real = ds.images
+
+        def grey(ex):
+            return [np.full_like(im, 128) for im in real(ex)]
+
+        ds.images = grey
     t0 = time.time()
     model, q_mode, shipped_fn, info = build(kind, cfg, args)
     load_s = time.time() - t0
@@ -250,7 +257,7 @@ def run(args) -> dict:
     shipped = shipped_fn(ls) if shipped_fn else None
     var = variants(ls, groups, saved=saved, shipped=shipped, objective=args.objective)
     primary = "saved" if saved else ("shipped" if shipped is not None else "raw")
-    res = {"name": args.name, "kind": kind, "zero_shot": not args.adapter, "adapter": args.adapter,
+    res = {"name": args.name, "kind": kind, "images": args.images, "zero_shot": not args.adapter, "adapter": args.adapter,
            "adapter_md5": _md5(Path(args.adapter) / "adapter.safetensors") if args.adapter else None,
            "config": args.config, "val": str(args.val), "val_md5": _md5(args.val), "n_rows": len(ids),
            "n_episodes": int(len(np.unique(groups))), "q_mode": q_mode, "model": info, "primary": primary,
@@ -354,6 +361,7 @@ def main(argv=None):
     r.add_argument("--limit", type=int, default=None)
     r.add_argument("--n-boot", type=int, default=1000)
     r.add_argument("--seed", type=int, default=0)
+    r.add_argument("--images", default="normal", choices=["normal", "grey"], help="diagnostic: grey = frames -> 128")
     r.add_argument("--tiny-d1", nargs=2, metavar=("SRC_DIR", "TOKENIZER_DIR"), default=None, help=argparse.SUPPRESS)
     c = sub.add_parser("compare")
     c.add_argument("results", nargs="+")
