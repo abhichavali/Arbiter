@@ -137,6 +137,43 @@ Latency, zero-shot A, K = 16, 2 mono 256 px frames, 1 other process on the GPU
 (`latency/glide_zeroshot_vis.json`): p50 253 / 258 ms, p95 297 / 299 ms (stream / refresh): fails the 80 ms gate
 (4 forward passes per state, ~2,300 tokens).
 
+### Zero-shot B, "GLiDE-2B as released, no images" (all 1,232 val rows; `offline/glide_zeroshot_text.json`) [measured]
+
+top-1 .140 [.105, .183], regret .292 [.233, .350], choice Brier / ECE .1042 / .146, on_track / goal_reached /
+no_option Brier .269 / .393 / .178, acc .450 / .464 / .717. Paired (row-aligned): A - B top-1 +.011 [-.022, +.051],
+regret -.016 [-.043, +.006]; d1 zero-shot - B +.028 [-.014, +.066]; d3 zero-shot - B -.010 [-.040, +.018]. The
+grafted frames add little zero-shot (n.s.). Ran 12:47-12:51 UTC after A had finished. No LoRA for B (credit).
+
+### LoRA, variant A, "b1 data, 998 steps" (`runs/glide/lora_r16_b1_s998`, `offline/glide_b1_s998.json`) [measured]
+
+Deviation from the recipe: 998 optimizer steps (= 7,984 examples, about 1.07 epochs of the 7,479 b1 rows) instead of
+2 epochs (1,870 steps, what d1 b1 and d3 r2a used); `max_steps` was sized from a smoke (0.814 s/example, GPU shared
+with one d1 training) to fit the credit window; cosine schedule over the 998 steps; no mid-run val pass (no best/).
+Everything else = the d1/d3 recipe. Trained 10:50-12:37 UTC (about 1.8 GPU-h, sharing the GPU with one d1
+retrain). Adapter md5 d8e6831deba01bde63a654bdabd740aa (temperatures.json fitted on the val rows by train_lora, as
+r2a/r2b/d1).
+
+| metric (all 1,232 val rows, primary = saved temperatures) | value [95% CI] |
+|---|---|
+| top-1 | .370 [.277, .459] |
+| regret | .092 [.072, .111] |
+| choice Brier / ECE | .0409 / .029 (crossfit refit .0415 / .032) |
+| on_track / goal_reached / no_option Brier | .095 / .050 / .096 |
+| on_track / goal_reached / no_option acc@.5 | .750 / .926 / .843 |
+
+Paired on the same 1,232 rows (row-aligned, `paired_rows_b1_s998.json`), reference minus GLiDE b1-998:
+d1 b1 (.346 / .101; same rows, 2 epochs): top-1 -.024 [-.055, +.011], regret +.009 [-.004, +.023];
+d3 r2a (.382 / .065; same rows, 2 epochs): top-1 +.011 [-.014, +.039], regret -.027 [-.048, -.008];
+d1 b12 (.388 / .070): +.018 [-.020, +.060], -.022 [-.043, -.004];
+d3 r2b (.448 / .061): +.078 [+.038, +.128], -.031 [-.052, -.013];
+GLiDE zero-shot A (.150 / .277): -.220 [-.291, -.137], +.185 [+.128, +.243].
+So on the same rows, with about half the steps, GLiDE A is level with d1 b1 (top-1 slightly higher, n.s.) and
+slightly behind d3 r2a (top-1 n.s.; regret significantly worse).
+
+Latency, K = 16, 2 mono 256 px frames, 1 other process on the GPU: adapter eager p50 283 / 279 ms, p95 324 / 313 ms;
+LoRA merged p50 254 / 258 ms, p95 291 / 292 ms (stream / refresh), peak 5.1 GB. FAILS the 80 ms gate by about 3.6x
+(GLiDE's native layout: 4 forward passes per state, 2,315 tokens; no packing or compile tried).
+
 ### Run log (box 1, 2026-12-04) [measured]
 
 - 04:48 check A, first run: gate on the dedup path -> `passed: false` (parity only); kept as `_run1_gate_dedup`.
@@ -145,7 +182,7 @@ Latency, zero-shot A, K = 16, 2 mono 256 px frames, 1 other process on the GPU
 - 05:58 zero-shot A, run 2 (detached): stopped by me at 07:32 on the priority call (d1 test first). It was about row
   600 of 1,232 after 94 min (estimated from frame bytes read: /proc rchar 955 MB vs cumulative val frame sizes), i.e.
   about 9.4 s/row on a GPU shared with two d1 retrains (GLiDE got about 10-30% of the SMs).
-- Decision (boss, 07:xx): b12 x 2 epochs is out (about 3 GPU-h of credit left). The slot after the retrains runs
+- Decision (boss, ~07:30): b12 x 2 epochs is out (about 3 GPU-h of credit left). The slot after the retrains runs
   `scripts/remote/glide_slot.sh`: (1) zero-shot latency + a 5-step b1 smoke on the quiet GPU; (2) zero-shot A on val,
   or, if the benchmark predicts more than 45 min, on the fixed subset "first 12 of the 24 val episodes by sorted
   episode id, all their rows" (names suffixed `_sub12ep`, the same subset for the fine-tuned eval); (3) variant-A
