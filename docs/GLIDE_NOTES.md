@@ -104,6 +104,21 @@ P_vendor| over the choice probabilities and the three nouls; top-1 agreement 1.0
   9.97 s/example, peak 7.1 GB. GLiDE got roughly 15-30% of the SMs (`nvidia-smi pmon`), so this is not the
   unshared speed. d1 measured 0.18 s/example (packed, ~1,400 tokens per state); GLiDE has ~2x the tokens per state.
 
+### Run log (box 1, 2026-12-04) [measured]
+
+- 04:48 check A, first run: gate on the dedup path -> `passed: false` (parity only); kept as `_run1_gate_dedup`.
+- 05:04 zero-shot A, run 1: lost at 05:57. Stopping my queue script (glide_run.sh) also killed its tmux session and
+  the eval child; no output.
+- 05:58 zero-shot A, run 2 (detached): stopped by me at 07:32 on the priority call (d1 test first). It was about row
+  600 of 1,232 after 94 min (estimated from frame bytes read: /proc rchar 955 MB vs cumulative val frame sizes), i.e.
+  about 9.4 s/row on a GPU shared with two d1 retrains (GLiDE got about 10-30% of the SMs).
+- Decision (boss, 07:xx): b12 x 2 epochs is out (about 3 GPU-h of credit left). The slot after the retrains runs
+  `scripts/remote/glide_slot.sh`: (1) zero-shot latency + a 5-step b1 smoke on the quiet GPU; (2) zero-shot A on val,
+  or, if the benchmark predicts more than 45 min, on the fixed subset "first 12 of the 24 val episodes by sorted
+  episode id, all their rows" (names suffixed `_sub12ep`, the same subset for the fine-tuned eval); (3) variant-A
+  LoRA on the b1 data with `max_steps` sized to the deadline (`configs/glide/arbiter_glide_b1_budget.yaml`, no
+  mid-run val pass), then offline_eval and the latency bench. Variant B: dropped unless time is left over.
+
 ## 7. Commands
 
 Local: `scripts/glide_fetch_src.sh DIR; COVE_GLIDE_SRC=DIR python -m pytest tests/test_arbiter_glide.py`
